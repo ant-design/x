@@ -4,13 +4,15 @@ import type { DOMNode, Element } from 'html-react-parser';
 import parseHtml, { domToReact } from 'html-react-parser';
 import React, { ReactNode } from 'react';
 import AnimationText from '../AnimationText';
-import type { ComponentProps, XMarkdownProps } from '../interface';
+import type { ComponentProps, StreamingOption, XMarkdownProps } from '../interface';
 import { detectUnclosedComponentTags, getTagInstanceId } from './detectUnclosedComponentTags';
 
 interface RendererOptions {
   components?: XMarkdownProps['components'];
+  componentsProps?: XMarkdownProps['componentsProps'];
   dompurifyConfig?: DOMPurifyConfig;
-  streaming?: XMarkdownProps['streaming'];
+  /** Already resolved: XMarkdown expands the boolean form before constructing the renderer */
+  streaming?: StreamingOption;
 }
 
 /**
@@ -174,7 +176,11 @@ class Renderer {
   ) {
     const { enableAnimation, animationConfig } = this.options.streaming || {};
     return (domNode: DOMNode) => {
-      const key = `x-markdown-component-${cidRef.current++}`;
+      // The tail is the one node that comes and goes between renders. Giving
+      // it a fixed key instead of a slot in the running counter keeps every
+      // later key stable, so nothing remounts when the stream ends.
+      const isTail = 'name' in domNode && (domNode as Element).name === 'xmd-tail';
+      const key = isTail ? 'x-markdown-tail' : `x-markdown-component-${cidRef.current++}`;
 
       // Check if it's a text node with data
       const isValidTextNode =
@@ -197,12 +203,15 @@ class Renderer {
           ? 'loading'
           : 'done';
         const props: ComponentProps = {
-          domNode,
-          streamStatus,
-          key,
           ...attribs,
           ...(attribs.disabled !== undefined && { disabled: true }),
           ...(attribs.checked !== undefined && { checked: true }),
+          ...this.options.componentsProps?.[name],
+          // Internally computed props are applied last so that neither parsed HTML
+          // attributes nor componentsProps can shadow them.
+          domNode,
+          streamStatus,
+          key,
         };
 
         // Handle class and className merging
@@ -224,6 +233,10 @@ class Renderer {
           const lang = langFromData || langFromClass;
           if (lang) {
             props.lang = lang;
+          } else {
+            // No language metadata: inline code and unlabeled fences must not inherit a
+            // `lang` from the HTML attributes or componentsProps.
+            delete props.lang;
           }
         }
 

@@ -162,9 +162,9 @@ class Parser {
           const text =
             'tokens' in token && token.tokens
               ? this.parser.parseInline(token.tokens)
-              : 'text' in token
+              : 'escaped' in token && token.escaped
                 ? token.text
-                : '';
+                : escapeHtml(token.text);
 
           // Inject xmd-tail after the marked text token
           if ((token as MarkableToken)[TAIL_MARKER]) {
