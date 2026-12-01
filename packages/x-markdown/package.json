@@ -1,6 +1,6 @@
 {
   "name": "@ant-design/x-markdown",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "scripts": {
     "compile": "father build",
     "tsc": "tsc --noEmit",
@@ -57,7 +57,7 @@
     "dompurify": "^3.2.6",
     "html-react-parser": "^5.2.13",
     "katex": "^0.16.22",
-    "marked": "^18.0.7"
+    "marked": "^18.4.0"
   },
   "devDependencies": {
     "@playwright/experimental-ct-react": "^1.56.1",
