@@ -75,7 +75,7 @@ const InputItem: React.FC<InputItemProps> = ({ label, value, onChange, disabled 
 
 const App = () => {
   const [enableAnimation, setEnableAnimation] = React.useState(true);
-  const [engine, setEngine] = React.useState<'dom' | 'highlight'>('dom');
+  const [engine, setEngine] = React.useState<'dom' | 'highlight'>('highlight');
   const [enableTail, setEnableTail] = React.useState(false);
   const [tailContent, setTailContent] = React.useState('▋');
   const [enableDebug, setEnableDebug] = React.useState(false);
