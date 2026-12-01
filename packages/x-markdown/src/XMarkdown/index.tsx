@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
@@ -114,9 +114,10 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     animationConfig?.engine === 'highlight' &&
     highlightFadeSupported;
   const enableAnimation = streaming?.enableAnimation && !highlightFade;
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useHighlightFade(
-    root,
+    rootRef,
+    !!output,
     highlightFade,
     !!streaming?.hasNextChunk,
     animationConfig?.fadeDuration ?? 200,
@@ -166,7 +167,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
 
   return (
     <>
-      <div ref={setRoot} className={mergedCls} style={style}>
+      <div ref={rootRef} className={mergedCls} style={style}>
         {sectionedContent ?? renderedContent}
       </div>
       {debug ? <DebugPanel /> : null}

@@ -169,8 +169,8 @@ export const fadeLevel = (elapsed: number, duration: number): number | null => {
   if (duration <= 0) return null;
   const progress = Math.max(0, elapsed) / duration;
   if (progress >= 1) return null;
-  const level = Math.floor((1 - (1 - progress) ** 3) * LEVELS);
-  return level >= LEVELS ? null : level;
+  // progress < 1, so the eased value is < 1 and the level < LEVELS.
+  return Math.floor((1 - (1 - progress) ** 3) * LEVELS);
 };
 
 // ============================ Painter ============================
@@ -319,20 +319,29 @@ export class FadeController {
   // so only changed children are re-read instead of the whole textContent.
   private childTextCache = new WeakMap<Node, string>();
 
+  /**
+   * `baseline` is the text considered already on screen: whatever differs
+   * from it fades in right away. `null` takes the current text as is.
+   */
   constructor(
     private readonly root: HTMLElement,
     private duration: number,
-    fadeExisting: boolean,
+    baseline: string | null,
   ) {
     this.observer = new MutationObserver((records) => this.sync(records));
     this.observer.observe(root, { childList: true, subtree: true, characterData: true });
     getPainter().register(this);
-    if (fadeExisting) {
-      // Start from empty so the content already rendered fades in as well.
-      this.sync([]);
-    } else {
+    if (baseline === null) {
       this.text = this.readText([]);
+    } else {
+      this.text = baseline;
+      this.sync([]);
     }
+  }
+
+  /** The text as of the last observed change */
+  getText() {
+    return this.text;
   }
 
   setDuration(duration: number) {
@@ -365,7 +374,7 @@ export class FadeController {
     let text = '';
     for (const child of this.root.childNodes) {
       if (child.nodeType === Node.TEXT_NODE) {
-        text += child.nodeValue ?? '';
+        text += (child as Text).data;
         continue;
       }
       let childText = this.childTextCache.get(child);
@@ -417,7 +426,7 @@ export class FadeController {
     let node = last.nodeType === Node.TEXT_NODE ? last : walker.previousNode();
     let end = this.text.length;
     while (node && end > firstStart) {
-      const length = node.nodeValue?.length ?? 0;
+      const length = (node as Text).data.length;
       const start = end - length;
       if (length > 0) this.addNodeRanges(node as Text, start, end, fading, add);
       end = start;
@@ -457,19 +466,19 @@ export class FadeController {
 }
 
 /**
- * Start fading new text inside `root`; with `fadeExisting` the text already
- * rendered fades in too. Returns `null` when the environment
+ * Start fading new text inside `root`, relative to `baseline` (see
+ * `FadeController`). Returns `null` when the environment
  * cannot run it or the user prefers reduced motion; the caller then shows the
  * text without a fade.
  */
 export const createFadeController = (
   root: HTMLElement,
   duration: number,
-  fadeExisting: boolean,
+  baseline: string | null,
 ) => {
   if (!isHighlightFadeSupported() || prefersReducedMotion()) return null;
   try {
-    return new FadeController(root, duration, fadeExisting);
+    return new FadeController(root, duration, baseline);
   } catch {
     return null;
   }

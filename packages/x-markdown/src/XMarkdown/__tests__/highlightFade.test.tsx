@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import XMarkdown from '../../index';
@@ -147,6 +148,15 @@ describe('updateSegments', () => {
     expect(updateSegments(segments, 'ab cd efg', 'ab XYZ cd efg', 5, true)).toEqual([
       { start: 10, end: 13, at: 1 },
       { start: 3, end: 7, at: 5 },
+    ]);
+  });
+
+  it('splits a fading segment around an edit inside it', () => {
+    const segments = [{ start: 0, end: 5, at: 1 }];
+    expect(updateSegments(segments, 'Hello', 'HeXYlo', 5, true)).toEqual([
+      { start: 0, end: 2, at: 1 },
+      { start: 4, end: 6, at: 1 },
+      { start: 2, end: 4, at: 5 },
     ]);
   });
 
@@ -348,6 +358,135 @@ describe('XMarkdown highlight fade', () => {
     await flush();
     expect(hasDomFade(container)).toBe(true);
     expect(container.textContent?.trim()).toBe('Hello world');
+  });
+
+  it('takes over text already shown by the DOM engine without fading it again', async () => {
+    installApi();
+    const dom: StreamingOption = { hasNextChunk: true, enableAnimation: true };
+    const { container, rerender } = render(<XMarkdown content="Hello" streaming={dom} />);
+    expect(hasDomFade(container)).toBe(true);
+
+    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(hasDomFade(container)).toBe(false);
+    expect(fadingText()).toBe('');
+
+    rerender(<XMarkdown content="Hello world" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe(' world');
+  });
+
+  it('takes over server-rendered text after hydration without fading it again', async () => {
+    installApi();
+    const element = <XMarkdown content="Hello" streaming={highlightStreaming(true)} />;
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(element);
+    document.body.appendChild(container);
+    const root = await act(async () => hydrateRoot(container, element));
+    await flush();
+    expect(hasDomFade(container)).toBe(false);
+    expect(fadingText()).toBe('');
+
+    await act(async () => {
+      root.render(<XMarkdown content="Hello world" streaming={highlightStreaming(true)} />);
+    });
+    await flush();
+    expect(fadingText()).toBe(' world');
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('fades only what changed when a finished stream resumes', async () => {
+    installApi();
+    const { rerender } = render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    advance(300);
+    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(false)} />);
+    // Let the controller be released after the fade duration.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+
+    rerender(<XMarkdown content="Hello world" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe(' world');
+  });
+
+  it('keeps requesting frames until the fade has finished', async () => {
+    installApi();
+    render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    advance(50);
+    expect(fadingText()).toBe('Hello');
+    expect(frames).toHaveLength(1);
+    advance(300);
+    expect(fadingText()).toBe('');
+    expect(frames).toHaveLength(0);
+  });
+
+  it('cancels the scheduled frame and falls back when painting fails mid-fade', async () => {
+    installApi();
+    const { container, rerender } = render(
+      <XMarkdown content="Hello" streaming={highlightStreaming(true)} />,
+    );
+    await flush();
+    expect(frames).toHaveLength(1);
+    MockHighlight.failOnAdd = true;
+    rerender(<XMarkdown content="Hello world" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(window.cancelAnimationFrame).toHaveBeenCalled();
+    expect(hasDomFade(container)).toBe(true);
+    expect(container.textContent?.trim()).toBe('Hello world');
+  });
+
+  it('reuses the controller when the stream resumes before it is released', async () => {
+    installApi();
+    const { rerender } = render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    advance(300);
+    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(false)} />);
+    rerender(
+      <XMarkdown
+        content="Hello world"
+        streaming={{
+          ...highlightStreaming(true),
+          animationConfig: { engine: 'highlight', fadeDuration: 400 },
+        }}
+      />,
+    );
+    await flush();
+    expect(fadingText()).toBe(' world');
+  });
+
+  it('fades normally when matchMedia throws', async () => {
+    installApi();
+    scope.matchMedia = () => {
+      throw new Error('no media queries');
+    };
+    render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe('Hello');
+    delete scope.matchMedia;
+  });
+
+  it('shows the text without a fade when the controller cannot start', async () => {
+    installApi();
+    const savedObserver = window.MutationObserver;
+    (window as any).MutationObserver = class {
+      constructor() {
+        throw new Error('no MutationObserver');
+      }
+    };
+    try {
+      const { container } = render(
+        <XMarkdown content="Hello" streaming={highlightStreaming(true)} />,
+      );
+      await flush();
+      expect(container.textContent?.trim()).toBe('Hello');
+      expect(fadingText()).toBe('');
+    } finally {
+      window.MutationObserver = savedObserver;
+    }
   });
 
   it('renders the DOM fade on the server so hydration matches', () => {
