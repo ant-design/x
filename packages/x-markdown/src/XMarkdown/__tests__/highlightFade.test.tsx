@@ -413,22 +413,28 @@ describe('XMarkdown highlight fade', () => {
     expect(fadingText()).toBe(' world');
   });
 
-  it('still fades text that changed while a released stream was stopped', async () => {
+  it('does not fade text shown while stopped, before the first stream or after one', async () => {
     installApi();
-    const { rerender } = render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
-    await flush();
-    advance(300);
-    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(false)} />);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    });
+    const { rerender } = render(
+      <XMarkdown content="Hello" streaming={highlightStreaming(false)} />,
+    );
     rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(false)} />);
+    await flush();
+    rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(true)} />);
     await flush();
     expect(fadingText()).toBe('');
 
-    rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(true)} />);
+    advance(300);
+    rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(false)} />);
+    // Let the controller be released after the fade duration.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    rerender(<XMarkdown content="Hello there again" streaming={highlightStreaming(false)} />);
     await flush();
-    expect(fadingText()).toBe(' there');
+    rerender(<XMarkdown content="Hello there again" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe('');
   });
 
   it('fades only what changed when a finished stream resumes', async () => {

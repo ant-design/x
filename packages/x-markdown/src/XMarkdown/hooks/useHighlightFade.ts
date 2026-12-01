@@ -67,14 +67,7 @@ export const useHighlightFade = (
       }
       return;
     }
-    if (!controller) {
-      // Shown while stopped, so already visible. A baseline left by a released
-      // controller is older and kept: what changed since still fades on resume.
-      if (baselineRef.current?.root !== root) {
-        baselineRef.current = { root, text: root.textContent ?? '' };
-      }
-      return;
-    }
+    if (!controller) return;
     // Let the fades in flight finish, then stop observing. Remember the text
     // so that a resumed stream fades only what changed since.
     controller.setStreaming(false);
@@ -85,6 +78,15 @@ export const useHighlightFade = (
     }, duration);
     return () => clearTimeout(timer);
   }, [rootRef, mounted, active, streaming, duration]);
+
+  // Text rendered while no stream runs is on screen: keep it as the baseline
+  // on every such commit, so a stream starting later fades only what it adds.
+  useIsomorphicLayoutEffect(() => {
+    const root = mounted ? rootRef.current : null;
+    if (root && active && !streaming && !controllerRef.current) {
+      baselineRef.current = { root, text: root.textContent ?? '' };
+    }
+  });
 
   useIsomorphicLayoutEffect(
     () => () => {
