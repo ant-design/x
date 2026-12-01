@@ -1,7 +1,7 @@
 import { SettingOutlined } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
 import XMarkdown from '@ant-design/x-markdown';
-import { Button, Flex, Input, Popover, Space, Switch, Typography, theme } from 'antd';
+import { Button, Flex, Input, Popover, Segmented, Space, Switch, Typography, theme } from 'antd';
 import React from 'react';
 import '@ant-design/x-markdown/themes/light.css';
 import '@ant-design/x-markdown/themes/dark.css';
@@ -75,6 +75,7 @@ const InputItem: React.FC<InputItemProps> = ({ label, value, onChange, disabled 
 
 const App = () => {
   const [enableAnimation, setEnableAnimation] = React.useState(true);
+  const [engine, setEngine] = React.useState<'dom' | 'highlight'>('highlight');
   const [enableTail, setEnableTail] = React.useState(false);
   const [tailContent, setTailContent] = React.useState('▋');
   const [enableDebug, setEnableDebug] = React.useState(false);
@@ -118,6 +119,16 @@ const App = () => {
   const configContent = (
     <Flex vertical gap={10}>
       <ToggleItem label="Animation" checked={enableAnimation} onChange={setEnableAnimation} />
+      <Flex align="center" justify="space-between" gap={16} style={{ minWidth: 180 }}>
+        <Text style={{ fontSize: 12, margin: 0, whiteSpace: 'nowrap' }}>Engine</Text>
+        <Segmented<'dom' | 'highlight'>
+          size="small"
+          value={engine}
+          onChange={setEngine}
+          options={['dom', 'highlight']}
+          disabled={!enableAnimation}
+        />
+      </Flex>
       <ToggleItem label="Tail" checked={enableTail} onChange={setEnableTail} />
       <InputItem
         label="Tail Content"
@@ -173,7 +184,7 @@ const App = () => {
                 enableAnimation,
                 tail: enableTail ? { content: tailContent || '▋' } : false,
                 hasNextChunk,
-                animationConfig: { fadeDuration: 400 },
+                animationConfig: { fadeDuration: 400, engine },
               }}
             >
               {content}
