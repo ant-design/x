@@ -224,6 +224,37 @@ describe('Parser', () => {
     });
   });
 
+  describe('text escaping (consistent with marked)', () => {
+    it('should render backslash-escaped tags as literal text', () => {
+      const parser = new Parser();
+      expect(parser.parse(String.raw`\<b>bold\</b>`).trim()).toBe('<p>&lt;b&gt;bold&lt;/b&gt;</p>');
+      expect(parser.parse(String.raw`\<img src=//example.com/p.png>`).trim()).toBe(
+        '<p>&lt;img src=//example.com/p.png&gt;</p>',
+      );
+    });
+
+    it('should render tag-like text that is not raw HTML as literal text', () => {
+      const parser = new Parser();
+      expect(parser.parse('<img/src=//example.com/p.png>').trim()).toBe(
+        '<p>&lt;img/src=//example.com/p.png&gt;</p>',
+      );
+    });
+
+    it('should escape special characters in text while keeping raw HTML and inline markdown', () => {
+      const parser = new Parser();
+      expect(parser.parse('**bold** & <b>raw</b> a < b').trim()).toBe(
+        '<p><strong>bold</strong> &amp; <b>raw</b> a &lt; b</p>',
+      );
+    });
+
+    it('should escape text when injecting tail', () => {
+      const parser = new Parser();
+      expect(parser.parse(String.raw`\<b>x\</b>`, { injectTail: true }).trim()).toBe(
+        '<p>&lt;b&gt;x&lt;/b&gt;<xmd-tail></xmd-tail></p>',
+      );
+    });
+  });
+
   describe('escapeHtml', () => {
     it('should escape HTML when encode is false or undefined and contains special characters', () => {
       expect(escapeHtml('test<script>alert("xss")</script>', false)).toBe(
