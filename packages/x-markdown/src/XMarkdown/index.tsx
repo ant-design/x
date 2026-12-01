@@ -1,8 +1,9 @@
 import { clsx } from 'clsx';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
+import { useHighlightFade, useHighlightFadeSupported } from './hooks/useHighlightFade';
 import { XMarkdownProps } from './interface';
 import Section from './Section';
 import { resolveStreaming } from './utils/streaming';
@@ -104,8 +105,22 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   // `streaming`, so depend on those rather than on the object: an inline
   // `streaming={{ hasNextChunk }}` literal (the documented usage) must not
   // rebuild the renderer — and with it every memoised section — per render.
-  const enableAnimation = streaming?.enableAnimation;
   const animationConfig = streaming?.animationConfig;
+  // `engine: 'highlight'` fades text in on the root without touching the DOM;
+  // where the API is missing (or broke at runtime) the DOM fade takes over.
+  const highlightFadeSupported = useHighlightFadeSupported();
+  const highlightFade =
+    !!streaming?.enableAnimation &&
+    animationConfig?.engine === 'highlight' &&
+    highlightFadeSupported;
+  const enableAnimation = streaming?.enableAnimation && !highlightFade;
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  useHighlightFade(
+    root,
+    highlightFade,
+    !!streaming?.hasNextChunk,
+    animationConfig?.fadeDuration ?? 200,
+  );
   const renderer = useMemo(
     () =>
       new Renderer({
@@ -151,7 +166,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
 
   return (
     <>
-      <div className={mergedCls} style={style}>
+      <div ref={setRoot} className={mergedCls} style={style}>
         {sectionedContent ?? renderedContent}
       </div>
       {debug ? <DebugPanel /> : null}

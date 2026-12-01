@@ -57,6 +57,7 @@ Handle **LLM streamed Markdown** output: syntax completion and caching, animatio
 | splitBy | Fade-in unit. `chunk` fades in each arriving piece of text on its own; `sentence` joins it to the current sentence and starts a new unit only after a delimiter. Use `sentence` together with `typewriter` | `'chunk' \| 'sentence'` | `'chunk'` |
 | delimiters | Delimiters used when `splitBy` is `sentence` | `string[]` | `['。', '！', '？', '.', '!', '?', '\n']` |
 | maxSentenceChars | With `splitBy: 'sentence'`, the most characters one fade-in unit holds; text arriving beyond it starts a new unit | `number` | `120` |
+| engine | How the fade-in is implemented. `dom` wraps text in `<span>`s with a CSS animation; `highlight` fades the colour of newly arrived text through the CSS Custom Highlight API without touching the DOM, so text already on screen does not fade in again when the markdown structure changes. See [Highlight fade-in](#highlight-fade-in) | `'dom' \| 'highlight'` | `'dom'` |
 
 > The tail displays `▋` by default. You can customize the character via `content`, or pass a custom React component via `component` for animations, delayed display, and other effects.
 >
@@ -74,6 +75,40 @@ Handle **LLM streamed Markdown** output: syntax completion and caching, animatio
 >   return <span className="my-tail">{content}</span>;
 > };
 > ```
+
+### Highlight fade-in
+
+`animationConfig.engine: 'highlight'` fades text in with the [CSS Custom Highlight API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API): newly arrived text goes from transparent to its own colour through `::highlight()`, with no `<span>` wrappers and no DOM changes. Structure changes during streaming, such as `**bo` turning bold or a paragraph turning into a list, no longer make text already on screen fade in again, which removes the flicker the `dom` engine shows at those moments.
+
+- Supported version: `>=2.11.0`
+- MDN: [CSS Custom Highlight API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API), [color-mix()](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/color-mix)
+- Browser compatibility: [caniuse](https://caniuse.com/mdn-api_highlight)
+- Minimum versions: Chrome / Edge 111, Safari 17.2, Firefox 140 (the higher of the Highlight API and `color-mix()`), above XMarkdown's [compatibility baseline](/x-markdowns/introduce#compatibility)
+- Enabled by default: no; set both `enableAnimation: true` and `animationConfig.engine: 'highlight'`
+
+```tsx
+<XMarkdown
+  content={content}
+  streaming={{
+    hasNextChunk,
+    enableAnimation: true,
+    animationConfig: { engine: 'highlight', fadeDuration: 200 },
+  }}
+/>
+```
+
+Compatibility and fallback:
+
+- Support is detected at runtime from the actual capabilities (`CSS.highlights`, `Highlight`, `color-mix()`, the `::highlight()` selector), not the browser version, so WebViews with unreliable user agents are detected correctly. Where they are missing, the `dom` fade is used and the page renders as usual.
+- If something fails at runtime (for example registering a highlight), the engine stops and falls back to the `dom` fade without throwing.
+- Server rendering outputs the `dom` structure and the client switches after hydration, so there is no hydration mismatch.
+- Nothing fades when the user prefers reduced motion (`prefers-reduced-motion: reduce`).
+
+Limitations:
+
+- Only text arriving while `hasNextChunk` is `true` fades in. `easing`, `splitBy`, `delimiters` and `maxSentenceChars` apply to `dom` only; `fadeDuration` applies to both.
+- `::highlight()` can only change colour, so images, table borders, list markers, colour emoji and gradient text appear without fading.
+- Text colour is cached per element while streaming; switching theme mid-stream can briefly keep the old colour on text that is still fading.
 
 ### debug
 

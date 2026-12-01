@@ -34,6 +34,12 @@ export interface AnimationConfig {
    * @default 120
    */
   maxSentenceChars?: number;
+  /**
+   * @description 淡入的实现方式。`dom` 把文本包进 `<span>` 做 CSS 动画；`highlight` 用 CSS Custom Highlight API 给新到的文字做颜色渐变，不改动 DOM，Markdown 结构变化（如 `**加` 变成加粗、段落变成列表）时已显示的文字不会重新淡入。`highlight` 需要 Chrome / Edge 111+、Safari 17.2+、Firefox 140+，不满足时自动退回 `dom`；只淡入 `hasNextChunk` 为 `true` 期间到达的文字，`easing`、`splitBy`、`delimiters`、`maxSentenceChars` 只对 `dom` 生效；系统开启「减少动态效果」时不淡入
+   * @description How the fade-in is implemented. `dom` wraps text in `<span>`s with a CSS animation; `highlight` fades newly arrived text in through the CSS Custom Highlight API without touching the DOM, so text already on screen does not fade in again when the markdown structure changes (`**bo` becoming bold, a paragraph becoming a list). `highlight` needs Chrome / Edge 111+, Safari 17.2+ or Firefox 140+ and falls back to `dom` otherwise; it fades only text arriving while `hasNextChunk` is `true`, `easing`, `splitBy`, `delimiters` and `maxSentenceChars` apply to `dom` only, and nothing fades when the user prefers reduced motion
+   * @default 'dom'
+   */
+  engine?: 'dom' | 'highlight';
 }
 
 export interface TypewriterConfig {

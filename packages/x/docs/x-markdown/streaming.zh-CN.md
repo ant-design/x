@@ -57,6 +57,7 @@ order: 4
 | splitBy | 淡入单位。`chunk` 每次新到的文本单独淡入；`sentence` 并入当前句子，到分隔符才开始下一个淡入单元。与 `typewriter` 同时使用时选 `sentence` | `'chunk' \| 'sentence'` | `'chunk'` |
 | delimiters | `splitBy` 为 `sentence` 时的分隔符 | `string[]` | `['。', '！', '？', '.', '!', '?', '\n']` |
 | maxSentenceChars | `splitBy` 为 `sentence` 时一个淡入单元最多容纳的字符数，超过后新到的文本另起一个单元 | `number` | `120` |
+| engine | 淡入的实现方式。`dom` 把文本包进 `<span>` 做 CSS 动画；`highlight` 用 CSS Custom Highlight API 渐变新到文字的颜色，不改动 DOM，Markdown 结构变化时已显示的文字不会重新淡入，详见 [Highlight 淡入](#highlight-淡入) | `'dom' \| 'highlight'` | `'dom'` |
 
 > 尾部默认显示 `▋`。可通过 `content` 自定义字符，或通过 `component` 传入自定义 React 组件实现动画、延迟显示等效果。
 >
@@ -74,6 +75,40 @@ order: 4
 >   return <span className="my-tail">{content}</span>;
 > };
 > ```
+
+### Highlight 淡入
+
+`animationConfig.engine: 'highlight'` 用 [CSS Custom Highlight API](https://developer.mozilla.org/zh-CN/docs/Web/API/CSS_Custom_Highlight_API) 实现淡入：新到的文字通过 `::highlight()` 从透明渐变到原本的颜色，不包 `<span>`、不改动 DOM。流式过程中 `**加` 变成加粗、段落变成列表这类结构变化不会让已显示的文字重新淡入，解决 `dom` 方式在这些时刻的闪烁。
+
+- 支持版本：`>=2.11.0`
+- MDN 文档：[CSS Custom Highlight API](https://developer.mozilla.org/zh-CN/docs/Web/API/CSS_Custom_Highlight_API)、[color-mix()](https://developer.mozilla.org/zh-CN/docs/Web/CSS/color_value/color-mix)
+- 浏览器兼容性：[caniuse](https://caniuse.com/mdn-api_highlight)
+- 最低支持版本：Chrome / Edge 111、Safari 17.2、Firefox 140（取 Highlight API 与 `color-mix()` 中较高者），高于 XMarkdown 的[兼容环境](/x-markdowns/introduce-cn#兼容环境)
+- 默认启用：否，需同时设置 `enableAnimation: true` 与 `animationConfig.engine: 'highlight'`
+
+```tsx
+<XMarkdown
+  content={content}
+  streaming={{
+    hasNextChunk,
+    enableAnimation: true,
+    animationConfig: { engine: 'highlight', fadeDuration: 200 },
+  }}
+/>
+```
+
+兼容与降级：
+
+- 运行时按能力检测（`CSS.highlights`、`Highlight`、`color-mix()`、`::highlight()` 选择器），不判断浏览器版本，WebView 等 UA 不可靠的环境也能得到正确结果。不满足时自动退回 `dom` 淡入，页面照常渲染。
+- 运行中出错（如注册高亮失败）会停止该方式并退回 `dom` 淡入，不会抛错影响渲染。
+- 服务端渲染输出 `dom` 方式的结构，客户端在 hydration 后再切换，不会出现 hydration 不一致。
+- 系统开启「减少动态效果」（`prefers-reduced-motion: reduce`）时不淡入。
+
+使用限制：
+
+- 只淡入 `hasNextChunk` 为 `true` 期间到达的文字；`easing`、`splitBy`、`delimiters`、`maxSentenceChars` 只对 `dom` 生效，`fadeDuration` 两种方式都生效。
+- `::highlight()` 只能改变颜色，图片、表格边框、列表符号、彩色 emoji、渐变文字等不会淡入，直接显示。
+- 流式期间按元素缓存文字颜色，期间切换主题时正在淡入的文字可能短暂沿用旧颜色。
 
 ### debug
 
