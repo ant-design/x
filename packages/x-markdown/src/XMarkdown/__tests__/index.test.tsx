@@ -96,6 +96,11 @@ const testCases = [
     html: '<p><del>del</del></p>\n',
   },
   {
+    title: 'Not render del when the closing tilde is not right-flanking',
+    markdown: '~123 foo bar (~123)',
+    html: '<p>~123 foo bar (~123)</p>\n',
+  },
+  {
     title: 'Render table',
     markdown: `| Month    | Savings |
   | -------- | ------- |
@@ -174,6 +179,171 @@ describe('XMarkdown', () => {
     );
 
     expect((container.firstChild as HTMLElement)?.innerHTML).toBe(html);
+  });
+
+  describe('componentsProps', () => {
+    it('passes extra props to the matching custom component', () => {
+      let receivedProps: ComponentProps | undefined;
+      const Chart: React.FC<ComponentProps> = (props) => {
+        receivedProps = props;
+        return <span>{String(props.theme)}</span>;
+      };
+      const onSelect = jest.fn();
+      const { container } = render(
+        <XMarkdown
+          content={'<custom-chart data-id="1"></custom-chart>'}
+          components={{ 'custom-chart': Chart }}
+          componentsProps={{ 'custom-chart': { theme: 'dark', onSelect } }}
+        />,
+      );
+
+      expect(container.querySelector('span')?.textContent).toBe('dark');
+      expect(receivedProps?.theme).toBe('dark');
+      expect(receivedProps?.onSelect).toBe(onSelect);
+      expect(receivedProps?.['data-id']).toBe('1');
+      expect(receivedProps?.streamStatus).toBe('done');
+    });
+
+    it('extra props take precedence over parsed HTML attributes', () => {
+      let receivedTitle: unknown;
+      const Widget: React.FC<ComponentProps> = (props) => {
+        receivedTitle = props.title;
+        return <span>widget</span>;
+      };
+      render(
+        <XMarkdown
+          content={'<my-widget title="from-html"></my-widget>'}
+          components={{ 'my-widget': Widget }}
+          componentsProps={{ 'my-widget': { title: 'from-props' } }}
+        />,
+      );
+
+      expect(receivedTitle).toBe('from-props');
+    });
+
+    it('does not leak props into other custom components', () => {
+      let otherProps: ComponentProps | undefined;
+      const Chart: React.FC<ComponentProps> = () => <span>chart</span>;
+      const Other: React.FC<ComponentProps> = (props) => {
+        otherProps = props;
+        return <span>other</span>;
+      };
+      render(
+        <XMarkdown
+          content={'<custom-chart></custom-chart><custom-other></custom-other>'}
+          components={{ 'custom-chart': Chart, 'custom-other': Other }}
+          componentsProps={{ 'custom-chart': { theme: 'dark' } }}
+        />,
+      );
+
+      expect(otherProps?.theme).toBeUndefined();
+    });
+
+    it('cannot shadow internally computed props', () => {
+      let widgetProps: ComponentProps | undefined;
+      let codeProps: ComponentProps | undefined;
+      const Widget: React.FC<ComponentProps> = (props) => {
+        widgetProps = props;
+        return <span>widget</span>;
+      };
+      const Code: React.FC<ComponentProps> = (props) => {
+        codeProps = props;
+        return <span>code</span>;
+      };
+
+      render(
+        <XMarkdown
+          content={'<my-widget>text</my-widget>'}
+          components={{ 'my-widget': Widget }}
+          streaming={{ hasNextChunk: true }}
+          componentsProps={{
+            'my-widget': { streamStatus: 'spoofed', domNode: 'spoofed', children: 'spoofed' },
+          }}
+        />,
+      );
+      expect(widgetProps?.streamStatus).toBe('done');
+      expect(widgetProps?.domNode).not.toBe('spoofed');
+      expect(widgetProps?.children).not.toBe('spoofed');
+
+      render(
+        <XMarkdown
+          content={'```js\nconst a = 1;\n```'}
+          components={{ code: Code }}
+          componentsProps={{ code: { lang: 'spoofed', block: 'spoofed', streamStatus: 'spoofed' } }}
+        />,
+      );
+      expect(codeProps?.lang).toBe('js');
+      expect(codeProps?.block).toBe(true);
+      expect(codeProps?.streamStatus).toBe('done');
+    });
+
+    it('does not inherit lang for code without language metadata', () => {
+      const langs: unknown[] = [];
+      const Code: React.FC<ComponentProps> = (props) => {
+        langs.push(props.lang);
+        return <span>code</span>;
+      };
+
+      render(
+        <XMarkdown
+          content={'`inline`\n\n```\nconst a = 1;\n```'}
+          components={{ code: Code }}
+          componentsProps={{ code: { lang: 'spoofed' } }}
+        />,
+      );
+
+      expect(langs.length).toBe(2);
+      expect(langs.every((lang) => lang === undefined)).toBe(true);
+    });
+
+    it('merges className from componentsProps with the parsed class attribute', () => {
+      let widgetProps: ComponentProps | undefined;
+      const Widget: React.FC<ComponentProps> = (props) => {
+        widgetProps = props;
+        return <span>widget</span>;
+      };
+      render(
+        <XMarkdown
+          content={'<my-widget class="from-html"></my-widget>'}
+          components={{ 'my-widget': Widget }}
+          componentsProps={{ 'my-widget': { className: 'from-props' } }}
+        />,
+      );
+
+      expect(widgetProps?.className).toBe('from-props from-html');
+    });
+
+    it('keeps the custom component mounted when componentsProps changes', () => {
+      let mountCount = 0;
+      const Widget: React.FC<ComponentProps> = ({ step }) => {
+        React.useEffect(() => {
+          mountCount += 1;
+        }, []);
+        return <span data-step={String(step)}>widget</span>;
+      };
+      const content = 'before <my-widget></my-widget> after';
+      const components = { 'my-widget': Widget };
+      const { container, rerender } = render(
+        <XMarkdown
+          content={content}
+          components={components}
+          componentsProps={{ 'my-widget': { step: 1 } }}
+        />,
+      );
+
+      expect(container.querySelector('[data-step="1"]')).toBeInTheDocument();
+
+      rerender(
+        <XMarkdown
+          content={content}
+          components={components}
+          componentsProps={{ 'my-widget': { step: 2 } }}
+        />,
+      );
+
+      expect(container.querySelector('[data-step="2"]')).toBeInTheDocument();
+      expect(mountCount).toBe(1);
+    });
   });
 
   it('walkToken', () => {
@@ -758,5 +928,23 @@ describe('streaming', () => {
     // Tail should NOT be rendered because the content ends with an incomplete component
     const tailElement = container.querySelector('.xmd-tail');
     expect(tailElement).not.toBeInTheDocument();
+  });
+
+  it('should render tail on the last visible text when content ends with reference definition', () => {
+    // marked v16.2.0+ emits a standalone `def` token for reference definitions
+    // (e.g. `[foo]: https://x.com`). The tail should still be attached to the
+    // previous visible text token, not swallowed by the trailing `def` token.
+    const { container } = render(
+      <XMarkdown
+        content={'Visible paragraph.\n\n[foo]: https://x.com "foo"'}
+        streaming={{ hasNextChunk: true, tail: true }}
+      />,
+    );
+
+    const paragraphs = container.querySelectorAll('p');
+    expect(paragraphs.length).toBeGreaterThan(0);
+    const lastParagraph = paragraphs[paragraphs.length - 1];
+    const tailElement = lastParagraph?.querySelector('.xmd-tail');
+    expect(tailElement).toBeInTheDocument();
   });
 });

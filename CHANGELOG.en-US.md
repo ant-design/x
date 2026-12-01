@@ -16,23 +16,80 @@ tag: vVERSION
 
 ---
 
-## 2.8.1
+## 2.10.0
 
-`2026-06-30`
+`2026-10-29`
+
+### @ant-design/x
+
+- 🐛 Fix keyboard accessibility for clickable Prompts items, supporting Tab focus and activation with Enter or Space while respecting the disabled state. [#2070](https://github.com/ant-design/x/pull/2070) by [SOMWHY](https://github.com/SOMWHY)
+- 🐛 Fix Mermaid rendering a blank graph on first render and stale results overwriting newer diagrams during concurrent updates. [#2056](https://github.com/ant-design/x/pull/2056) by [Div627](https://github.com/Div627)
+- 🐛 Fix Mermaid diagrams being limited to 3x zoom and PNG exports being clipped after zooming or dragging; export dimensions are now independent of the current zoom state. [#2035](https://github.com/ant-design/x/pull/2035) by [advance](https://github.com/advance-hub)
+- 🐛 Fix the Folder switcher's hover background not matching its container. [#2050](https://github.com/ant-design/x/pull/2050) by [QDyanbing](https://github.com/QDyanbing)
+- ⚡️ Memoize CodeHighlighter to avoid repeating syntax highlighting for unchanged code blocks during streaming updates. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+
+### @ant-design/x-markdown
+
+- 🆕 XMarkdown now accepts a boolean `streaming` preset: `streaming={isStreaming}` enables incremental rendering, completion of unfinished syntax, and a typewriter effect. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+- 🆕 Add `streaming.incremental` to split content at headings and only re-parse and render the growing section; use `keepSectionsOnEnd` to control whether sections are preserved when streaming ends. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+- 🆕 Add `streaming.incompleteMarkdown: 'complete'` to immediately display unfinished emphasis, inline code, link text, and list items. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+- 🆕 Add `streaming.typewriter` and `animationConfig.splitBy` for character- or sentence-based typewriter effects and sentence-based fade-in animations, with correct handling of emoji and combining characters. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+- 🆕 Add `componentsProps` to pass extra props to custom components by tag name, avoiding remounts caused by inline component functions. [#1993](https://github.com/ant-design/x/pull/1993) by [Div627](https://github.com/Div627)
+- ⚡️ Optimize streaming content computation and table recognition, and export `arePropsEqualIgnoringDomNode` to help custom components avoid redundant renders with `React.memo`. [#2061](https://github.com/ant-design/x/pull/2061) by [Div627](https://github.com/Div627)
+- ⚡️ Optimize AnimationText computation during rendering to reduce extra renders and animation jitter. [#1998](https://github.com/ant-design/x/pull/1998) by [LeiZhang](https://github.com/cactuser-Lu)
+- 🐛 Fix currency amounts in prose being interpreted as LaTeX formulas. Single-dollar inline math now follows Pandoc delimiter rules, so `$ x $` and `$x$2` no longer render as math; double-dollar behavior is preserved, and escaped dollar signs inside formulas are supported. [#1997](https://github.com/ant-design/x/pull/1997) by [Div627](https://github.com/Div627)
+- 📦 Upgrade `marked` from 15.x to 16.x to reduce duplicate bundling when used alongside Mermaid. [#1969](https://github.com/ant-design/x/pull/1969) by [Waiter](https://github.com/waiter)
+
+### @ant-design/x-sdk
+
+- 🐛 Fix XRequest leaving `isRequesting` set to `true` after a JSON response with `success: false`; finish the current request before its error callback without letting an older business error clear a newer request's active state. [#2066](https://github.com/ant-design/x/pull/2066) by [dvd233](https://github.com/dvd233)
+
+### @ant-design/x-skill
+
+- 🐛 Fix path traversal risks during skill installation by validating remote names and target paths before deletion, download, and installation; reject symbolic links and unsupported file types, and isolate temporary and cache directories for each invocation. [#2071](https://github.com/ant-design/x/pull/2071) by [kimteayon](https://github.com/kimteayon)
+- 🐛 Fix untrusted download URLs and credential leaks through redirects by allowing only trusted GitHub HTTPS download hosts, limiting redirect chains, and stripping authorization and cookie headers on redirects. [#2071](https://github.com/ant-design/x/pull/2071) by [kimteayon](https://github.com/kimteayon)
+
+### Others
+
+- 📖 Fix the site's theme token color preview popover. [#1994](https://github.com/ant-design/x/pull/1994)
+
+## 2.9.0
+
+`2026-07-23`
 
 ### @ant-design/x
 
 - 🆕 Added `useMobile` hook, providing an SSR-safe way to detect mobile devices. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
+- 🆕 Think and ThoughtChain add a `destroyOnHidden` prop to automatically destroy the DOM node when content is hidden. [#1985](https://github.com/ant-design/x/pull/1985) by [wryyyds7](https://github.com/wryyyds7)
 - 💄 Actions Feedback no longer renders Tooltip on mobile devices to avoid interaction interference. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
 - 💄 Conversations now always shows the menu icon on mobile devices (no hover state on mobile). [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
 - 🐛 Improved click responsiveness for Actions, Conversations and other components on mobile by adding `touch-action: manipulation` to eliminate the 300ms click delay. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
 - 🐛 Fix Sources CarouselCard not syncing its carousel index when the controlled `activeKey` changes; the left/right buttons now jump precisely via `goTo` and edge-button no-ops are fixed. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
 - 🐛 Fix Sender speech input (useSpeech) not cleaning up SpeechRecognition on unmount, which caused state updates on an unmounted component. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
 - 🐛 Fix CodeHighlighter not calling `registerLanguage` after async language loading, which prevented syntax highlighting from working; also fix the code block background not stretching fully during horizontal scroll. [#1945](https://github.com/ant-design/x/pull/1945) by [Mickey](https://github.com/Mickey)
+- 🐛 Fix Sender still showing the outer outline on focus in `borderless` mode. [#1963](https://github.com/ant-design/x/pull/1963) by [QDyanbing](https://github.com/QDyanbing)
+- 🐛 Fix Sender `content` type slots bypassing `formatResult`; all slot types (including `content`) now honor `formatResult` uniformly, with the DOM text used as the input value for `content` slots. [#1986](https://github.com/ant-design/x/pull/1986) by [wenzeyu8888-rgb](https://github.com/wenzeyu8888-rgb)
+- 🐛 Fix Suggestion popup not scrolling when there are many options; the popup now scrolls internally (`overflow-y: auto`) once content exceeds the max height (256px). [#1983](https://github.com/ant-design/x/pull/1983) by [wenzeyu8888-rgb](https://github.com/wenzeyu8888-rgb)
+- 🐛 Fix Sender agent tag label wrapping in `agent` mode; it now renders inline. [#1990](https://github.com/ant-design/x/pull/1990) by [cc-hearts](https://github.com/cc-hearts)
+
+### @ant-design/x-markdown
+
+- 🐛 Fix XMarkdown performing an O(N²) code-block scan during streaming that froze the page on long content. [#1972](https://github.com/ant-design/x/pull/1972) by [Div627](https://github.com/Div627)
+
+### @ant-design/x-sdk
+
+- 🐛 Fix XStream not releasing the reader lock or canceling the underlying stream on early exit (loop break / incomplete read), avoiding resource leaks and dangling read requests. [#1970](https://github.com/ant-design/x/pull/1970) by [Mickey](https://github.com/Mickey)
+
+### @ant-design/x-skill
+
+- 🐛 Fix the x-skill ora spinner (loader) failing to load in CJS environments; the loader instance is now cached and loaded via dynamic `import`, avoiding duplicate loads and initialization errors. [#1980](https://github.com/ant-design/x/pull/1980) by [jay666mnj](https://github.com/jay666mnj)
 
 ### Others
 
 - 📖 Improve site page title composition: separate subtitle and title with a space to avoid concatenated wording. [#1959](https://github.com/ant-design/x/pull/1959) by [Mickey](https://github.com/Mickey)
+- 📖 Add a note in the FAQ recommending Antdv Next X for Vue users. [#1966](https://github.com/ant-design/x/pull/1966) by [QDyanbing](https://github.com/QDyanbing)
+- 📖 Unify the semantic DOM heading wording on the Chinese site. [#1877](https://github.com/ant-design/x/pull/1877) by [Rain120](https://github.com/Rain120)
+- 🛠 Hide the focus outline on the Component Overview search box. [#1987](https://github.com/ant-design/x/pull/1987) by [QDyanbing](https://github.com/QDyanbing)
 
 ## 2.8.0
 

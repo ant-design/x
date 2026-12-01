@@ -15,23 +15,80 @@ tag: vVERSION
 
 ---
 
-## 2.8.1
+## 2.10.0
 
-`2026-06-30`
+`2026-10-29`
+
+### @ant-design/x
+
+- 🐛 修复 Prompts 可点击提示项的键盘可访问性，支持 Tab 聚焦及 Enter、空格键触发，并正确处理禁用状态。[#2070](https://github.com/ant-design/x/pull/2070) 由 [SOMWHY](https://github.com/SOMWHY) 提交
+- 🐛 修复 Mermaid 首次渲染时图表空白及并发更新时旧结果覆盖新图表的问题。[#2056](https://github.com/ant-design/x/pull/2056) 由 [Div627](https://github.com/Div627) 提交
+- 🐛 修复 Mermaid 大图无法超过 3 倍缩放及缩放、拖动后 PNG 导出不完整的问题，导出尺寸不再受当前缩放状态影响。[#2035](https://github.com/ant-design/x/pull/2035) 由 [advance](https://github.com/advance-hub) 提交
+- 🐛 修复 Folder 展开按钮的悬停背景色与容器不一致的问题。[#2050](https://github.com/ant-design/x/pull/2050) 由 [QDyanbing](https://github.com/QDyanbing) 提交
+- ⚡️ 优化 CodeHighlighter 的组件缓存，避免流式更新时对内容未变化的代码块重复进行语法高亮。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+
+### @ant-design/x-markdown
+
+- 🆕 XMarkdown 的 `streaming` 支持布尔预设，通过 `streaming={isStreaming}` 开启增量渲染、未完成语法补全与打字机效果。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+- 🆕 新增 `streaming.incremental`，按标题分段，仅重新解析和渲染正在增长的段落；支持通过 `keepSectionsOnEnd` 配置流结束后是否保留分段。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+- 🆕 新增 `streaming.incompleteMarkdown: 'complete'`，支持即时显示尚未闭合的强调、行内代码、链接文字及列表项。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+- 🆕 新增 `streaming.typewriter` 和 `animationConfig.splitBy`，支持逐字或逐句打字机效果及按句淡入，并正确处理 Emoji 和组合字符。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+- 🆕 新增 `componentsProps`，支持按标签名向自定义组件传递额外属性，避免内联组件导致的重复挂载。[#1993](https://github.com/ant-design/x/pull/1993) 由 [Div627](https://github.com/Div627) 提交
+- ⚡️ 优化流式内容计算及表格识别性能，并导出 `arePropsEqualIgnoringDomNode`，便于自定义组件通过 `React.memo` 减少重复渲染。[#2061](https://github.com/ant-design/x/pull/2061) 由 [Div627](https://github.com/Div627) 提交
+- ⚡️ 优化 AnimationText 的渲染阶段计算，减少额外渲染及动画抖动。[#1998](https://github.com/ant-design/x/pull/1998) 由 [LeiZhang](https://github.com/cactuser-Lu) 提交
+- 🐛 修复正文中的美元金额被误识别为 LaTeX 公式的问题。单美元行内公式遵循 Pandoc 定界符规则，`$ x $` 和 `$x$2` 不再渲染为公式；保留双美元公式行为，并支持公式内的转义美元符号。[#1997](https://github.com/ant-design/x/pull/1997) 由 [Div627](https://github.com/Div627) 提交
+- 📦 将 `marked` 依赖从 15.x 升级到 16.x，减少与 Mermaid 同时使用时的重复打包。[#1969](https://github.com/ant-design/x/pull/1969) 由 [Waiter](https://github.com/waiter) 提交
+
+### @ant-design/x-sdk
+
+- 🐛 修复 XRequest 在 JSON 响应返回 `success: false` 后 `isRequesting` 仍为 `true` 的问题，在触发错误回调前结束当前请求，并避免旧请求的业务错误清除新请求的进行中状态。[#2066](https://github.com/ant-design/x/pull/2066) 由 [dvd233](https://github.com/dvd233) 提交
+
+### @ant-design/x-skill
+
+- 🐛 修复技能安装中的路径穿越风险，在删除、下载和安装前校验远端名称及目标路径，拒绝符号链接与不支持的文件类型，并隔离每次调用的临时目录及缓存目录。[#2071](https://github.com/ant-design/x/pull/2071) 由 [kimteayon](https://github.com/kimteayon) 提交
+- 🐛 修复不可信下载地址及重定向凭据泄露风险，仅允许受信任的 GitHub HTTPS 下载地址，限制重定向次数，并在重定向时移除认证和 Cookie 信息。[#2071](https://github.com/ant-design/x/pull/2071) 由 [kimteayon](https://github.com/kimteayon) 提交
+
+### 其他
+
+- 📖 修复站点主题令牌颜色预览浮层的显示问题。[#1994](https://github.com/ant-design/x/pull/1994)
+
+## 2.9.0
+
+`2026-07-23`
 
 ### @ant-design/x
 
 - 🆕 新增 `useMobile` Hook,提供 SSR 安全的移动端设备检测能力。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
+- 🆕 Think、ThoughtChain 新增 `destroyOnHidden` 属性,支持在内容隐藏时自动销毁 DOM 节点。[#1985](https://github.com/ant-design/x/pull/1985) 由 [wryyyds7](https://github.com/wryyyds7) 提交
 - 💄 Actions 的反馈(Feedback)在移动端不再展示 Tooltip,避免移动设备上的交互干扰。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
 - 💄 Conversations 在移动端常驻显示菜单图标(移动端无 hover 态)。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
 - 🐛 优化 Actions、Conversations 等组件在移动端的点击响应,通过 `touch-action: manipulation` 消除 300ms 点击延迟。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
 - 🐛 修复 Sources 的 CarouselCard 在受控 `activeKey` 切换时轮播索引不同步的问题,左右切换按钮改用 `goTo` 精确跳转并修复边界点击无效的问题。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
 - 🐛 修复 Sender 语音输入(useSpeech)在组件卸载后未清理 SpeechRecognition,导致对已卸载组件进行状态更新的问题。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
 - 🐛 修复 CodeHighlighter 异步加载语言后未调用 `registerLanguage` 导致语法高亮不生效的问题,并修复代码块横向滚动时背景色未撑满的问题。[#1945](https://github.com/ant-design/x/pull/1945) 由 [Mickey](https://github.com/Mickey) 提交
+- 🐛 修复 Sender 在 `borderless` 模式下聚焦时仍显示外层 outline 的问题。[#1963](https://github.com/ant-design/x/pull/1963) 由 [QDyanbing](https://github.com/QDyanbing) 提交
+- 🐛 修复 Sender `content` 类型词槽未走 `formatResult` 格式化的问题,现在所有词槽类型(含 `content`)统一生效,`content` 词槽以 DOM 文本作为输入值。[#1986](https://github.com/ant-design/x/pull/1986) 由 [wenzeyu8888-rgb](https://github.com/wenzeyu8888-rgb) 提交
+- 🐛 修复 Suggestion 选项过多时弹层无法滚动的问题,弹层在内容超出最大高度(256px)时支持内部滚动(`overflow-y: auto`)。[#1983](https://github.com/ant-design/x/pull/1983) 由 [wenzeyu8888-rgb](https://github.com/wenzeyu8888-rgb) 提交
+- 🐛 修复 Sender 在 `agent` 模式下 agent 标签(label)换行展示的问题,改为 inline 渲染。[#1990](https://github.com/ant-design/x/pull/1990) 由 [cc-hearts](https://github.com/cc-hearts) 提交
+
+### @ant-design/x-markdown
+
+- 🐛 修复 XMarkdown 流式渲染时对代码块进行 O(N²) 扫描,导致长内容下页面卡顿甚至冻结的问题。[#1972](https://github.com/ant-design/x/pull/1972) 由 [Div627](https://github.com/Div627) 提交
+
+### @ant-design/x-sdk
+
+- 🐛 修复 XStream 提前退出(loop 中断 / 读取未完成)时未释放 reader 锁、未取消底层 stream 的问题，避免资源泄露与悬挂的读取请求。[#1970](https://github.com/ant-design/x/pull/1970) 由 [Mickey](https://github.com/Mickey) 提交
+
+### @ant-design/x-skill
+
+- 🐛 修复 x-skill 中 ora spinner(loader) 在 CJS 环境下的加载问题,缓存 loader 实例并改为动态 `import`,避免重复加载与初始化报错。[#1980](https://github.com/ant-design/x/pull/1980) 由 [jay666mnj](https://github.com/jay666mnj) 提交
 
 ### 其他
 
 - 📖 优化站点页面标题拼接逻辑,subtitle 与 title 之间以空格分隔,避免标题文案粘连。[#1959](https://github.com/ant-design/x/pull/1959) 由 [Mickey](https://github.com/Mickey) 提交
+- 📖 FAQ 文档新增为 Vue 用户推荐 Antdv Next X 的说明。[#1966](https://github.com/ant-design/x/pull/1966) 由 [QDyanbing](https://github.com/QDyanbing) 提交
+- 📖 统一中文站点下语义化 DOM 的标题文案。[#1877](https://github.com/ant-design/x/pull/1877) 由 [Rain120](https://github.com/Rain120) 提交
+- 🛠 站点组件总览(Component Overview)搜索框隐藏聚焦 outline。[#1987](https://github.com/ant-design/x/pull/1987) 由 [QDyanbing](https://github.com/QDyanbing) 提交
 
 ## 2.8.0
 
