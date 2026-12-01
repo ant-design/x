@@ -96,6 +96,11 @@ const testCases = [
     html: '<p><del>del</del></p>\n',
   },
   {
+    title: 'Not render del when the closing tilde is not right-flanking',
+    markdown: '~123 foo bar (~123)',
+    html: '<p>~123 foo bar (~123)</p>\n',
+  },
+  {
     title: 'Render table',
     markdown: `| Month    | Savings |
   | -------- | ------- |
