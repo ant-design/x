@@ -396,6 +396,41 @@ describe('XMarkdown highlight fade', () => {
     container.remove();
   });
 
+  it('does not fade text shown before the stream starts', async () => {
+    installApi();
+    const { rerender } = render(
+      <XMarkdown content="Hello" streaming={highlightStreaming(false)} />,
+    );
+    await flush();
+    expect(fadingText()).toBe('');
+
+    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe('');
+
+    rerender(<XMarkdown content="Hello world" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe(' world');
+  });
+
+  it('still fades text that changed while a released stream was stopped', async () => {
+    installApi();
+    const { rerender } = render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);
+    await flush();
+    advance(300);
+    rerender(<XMarkdown content="Hello" streaming={highlightStreaming(false)} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(false)} />);
+    await flush();
+    expect(fadingText()).toBe('');
+
+    rerender(<XMarkdown content="Hello there" streaming={highlightStreaming(true)} />);
+    await flush();
+    expect(fadingText()).toBe(' there');
+  });
+
   it('fades only what changed when a finished stream resumes', async () => {
     installApi();
     const { rerender } = render(<XMarkdown content="Hello" streaming={highlightStreaming(true)} />);

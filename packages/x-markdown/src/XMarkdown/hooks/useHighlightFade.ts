@@ -67,7 +67,14 @@ export const useHighlightFade = (
       }
       return;
     }
-    if (!controller) return;
+    if (!controller) {
+      // Shown while stopped, so already visible. A baseline left by a released
+      // controller is older and kept: what changed since still fades on resume.
+      if (baselineRef.current?.root !== root) {
+        baselineRef.current = { root, text: root.textContent ?? '' };
+      }
+      return;
+    }
     // Let the fades in flight finish, then stop observing. Remember the text
     // so that a resumed stream fades only what changed since.
     controller.setStreaming(false);
