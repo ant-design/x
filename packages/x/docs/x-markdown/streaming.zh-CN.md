@@ -24,6 +24,7 @@ order: 4
 | typewriter | 打字机效果：新到的内容按 chunk 节奏匀速放出，而不是整块出现 | `boolean \| TypewriterConfig` | `false` |
 | enableAnimation | 是否启用淡入动画 | `boolean` | `false` |
 | animationConfig | 动画参数 | `AnimationConfig` | `{ fadeDuration: 200, easing: 'ease-in-out' }` |
+| animateInsideComponents | `dom` 淡入时，自定义组件（`components`）内部的文字是否也淡入。开启后这些组件收到的 `children` 会从字符串变为元素，依赖字符串 `children` 的组件需自行处理；`code` 组件内的文字始终保持字符串，CodeHighlighter、Mermaid 等代码块渲染不受影响。`highlight` 淡入不改动 DOM，组件内文字本来就会淡入，无需开启 | `boolean` | `false` |
 | tail | 是否启用尾部指示器 | `boolean \| TailConfig` | `false` |
 
 > `incremental` 只在顶格的 ATX 标题前切分；围栏代码、HTML 块（`<div>`、`<pre>`、`<script>`、注释等）、`$$` 公式里的 `#` 行不算标题。文档里出现链接引用定义或脚注定义、或自定义组件标签跨越切点时不切分。各段渲染在同一个根节点里，DOM 与整篇一次渲染完全一致。

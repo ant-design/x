@@ -24,6 +24,7 @@ Handle **LLM streamed Markdown** output: syntax completion and caching, animatio
 | typewriter | Typewriter effect: arriving content is revealed at a steady pace that follows the chunk cadence instead of appearing in blocks | `boolean \| TypewriterConfig` | `false` |
 | enableAnimation | Enable fade-in animation | `boolean` | `false` |
 | animationConfig | Animation config | `AnimationConfig` | `{ fadeDuration: 200, easing: 'ease-in-out' }` |
+| animateInsideComponents | With the `dom` fade, whether text inside custom `components` fades in too. When on, those components receive element `children` instead of strings, so components that rely on string `children` must handle that; text inside a `code` component always stays a string, so code renderers such as CodeHighlighter and Mermaid are unaffected. The `highlight` fade does not change the DOM and already covers text inside components, so it does not need this option | `boolean` | `false` |
 | tail | Enable tail indicator | `boolean \| TailConfig` | `false` |
 
 > `incremental` only splits before a column-0 ATX heading; `#` lines inside fenced code, HTML blocks (`<div>`, `<pre>`, `<script>`, comments, …) and `$$` math are not headings. Splitting is disabled once a link reference or footnote definition appears, or while a custom component tag spans the boundary. Sections render inside the same root element, so the DOM is identical to a whole-document render.

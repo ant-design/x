@@ -1,8 +1,8 @@
 import DOMPurify from 'dompurify';
 import React from 'react';
+import AnimationText from '../AnimationText';
 import Renderer from '../core/Renderer';
 
-import AnimationText from '../AnimationText';
 // Mock React components for testing
 const MockComponent: React.FC<any> = (props) => {
   return React.createElement('div', props);
@@ -1538,7 +1538,7 @@ describe('Renderer', () => {
 
       // AnimationText should NOT be called for text inside custom components
       const animationCalls = createElementSpy.mock.calls.filter(
-        (call) => call[0] === AnimationText,
+        (call) => (call[0] as unknown) === AnimationText,
       );
       expect(animationCalls).toHaveLength(0);
 
@@ -1564,7 +1564,7 @@ describe('Renderer', () => {
 
       // AnimationText SHOULD be called for text inside custom components
       const animationCalls = createElementSpy.mock.calls.filter(
-        (call) => call[0] === AnimationText,
+        (call) => (call[0] as unknown) === AnimationText,
       );
       expect(animationCalls).toHaveLength(1);
       expect(animationCalls[0][1]).toEqual(
@@ -1595,17 +1595,13 @@ describe('Renderer', () => {
       renderer.processHtml(html);
 
       const animationCalls = createElementSpy.mock.calls.filter(
-        (call) => call[0] === AnimationText,
+        (call) => (call[0] as unknown) === AnimationText,
       );
 
       // Both text nodes should be wrapped with AnimationText
       expect(animationCalls).toHaveLength(2);
-      expect(animationCalls[0][1]).toEqual(
-        expect.objectContaining({ text: 'outer text' }),
-      );
-      expect(animationCalls[1][1]).toEqual(
-        expect.objectContaining({ text: 'inner text' }),
-      );
+      expect(animationCalls[0][1]).toEqual(expect.objectContaining({ text: 'outer text' }));
+      expect(animationCalls[1][1]).toEqual(expect.objectContaining({ text: 'inner text' }));
 
       createElementSpy.mockRestore();
     });
@@ -1632,12 +1628,10 @@ describe('Renderer', () => {
       renderer.processHtml(html);
 
       const animationCalls = createElementSpy.mock.calls.filter(
-        (call) => call[0] === AnimationText,
+        (call) => (call[0] as unknown) === AnimationText,
       );
       expect(animationCalls).toHaveLength(1);
-      expect(animationCalls[0][1]).toEqual(
-        expect.objectContaining({ text: 'nested text' }),
-      );
+      expect(animationCalls[0][1]).toEqual(expect.objectContaining({ text: 'nested text' }));
 
       createElementSpy.mockRestore();
     });
@@ -1659,9 +1653,41 @@ describe('Renderer', () => {
       renderer.processHtml(html);
 
       const animationCalls = createElementSpy.mock.calls.filter(
-        (call) => call[0] === AnimationText,
+        (call) => (call[0] as unknown) === AnimationText,
       );
       expect(animationCalls).toHaveLength(0);
+
+      createElementSpy.mockRestore();
+    });
+
+    it('should keep text inside a custom code component as a raw string', () => {
+      const Code = jest.fn((props: any) => React.createElement('code', null, props.children));
+      const Card: React.FC<any> = (props) => React.createElement('div', props);
+
+      const renderer = new Renderer({
+        components: { code: Code, 'info-card': Card },
+        streaming: {
+          enableAnimation: true,
+          animationConfig: { fadeDuration: 100, easing: 'ease-in' },
+          animateInsideComponents: true,
+        },
+      });
+
+      const createElementSpy = jest.spyOn(React, 'createElement');
+
+      renderer.processHtml(
+        '<pre><code data-block="true" class="language-js">const a = 1;</code></pre><info-card>card</info-card>',
+      );
+
+      const animationCalls = createElementSpy.mock.calls.filter(
+        (call) => (call[0] as unknown) === AnimationText,
+      );
+      // Only the card text is animated; code renderers such as CodeHighlighter
+      // and Mermaid still receive the source as a string.
+      expect(animationCalls).toHaveLength(1);
+      expect(animationCalls[0][1]).toEqual(expect.objectContaining({ text: 'card' }));
+      const codeProps = createElementSpy.mock.calls.find((call) => call[0] === Code)?.[1] as any;
+      expect(codeProps?.children).toBe('const a = 1;');
 
       createElementSpy.mockRestore();
     });
