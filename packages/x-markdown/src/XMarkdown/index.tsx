@@ -101,9 +101,10 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     ],
   );
 
-  // The renderer only reads enableAnimation and animationConfig from
-  // `streaming`, so depend on those rather than on the object: an inline
-  // `streaming={{ hasNextChunk }}` literal (the documented usage) must not
+  // The renderer only reads enableAnimation, animationConfig and
+  // animateInsideComponents from `streaming`, so depend on those rather than
+  // on the object: an inline `streaming={{ hasNextChunk }}` literal (the
+  // documented usage) must not
   // rebuild the renderer — and with it every memoised section — per render.
   const animationConfig = streaming?.animationConfig;
   // `engine: 'highlight'` fades text in on the root without touching the DOM;
@@ -114,6 +115,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     animationConfig?.engine === 'highlight' &&
     highlightFadeSupported;
   const enableAnimation = streaming?.enableAnimation && !highlightFade;
+  const animateInsideComponents = streaming?.animateInsideComponents;
   const rootRef = useRef<HTMLDivElement>(null);
   useHighlightFade(
     rootRef,
@@ -128,9 +130,16 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
         components: mergedComponents,
         componentsProps,
         dompurifyConfig,
-        streaming: { enableAnimation, animationConfig },
+        streaming: { enableAnimation, animationConfig, animateInsideComponents },
       }),
-    [mergedComponents, componentsProps, dompurifyConfig, enableAnimation, animationConfig],
+    [
+      mergedComponents,
+      componentsProps,
+      dompurifyConfig,
+      enableAnimation,
+      animationConfig,
+      animateInsideComponents,
+    ],
   );
 
   const htmlString = useMemo(() => {

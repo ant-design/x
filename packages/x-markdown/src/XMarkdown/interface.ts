@@ -161,6 +161,12 @@ interface StreamingOption {
    * @default false
    */
   typewriter?: boolean | TypewriterConfig;
+  /**
+   * @description 开启 `enableAnimation` 且使用 `dom` 淡入时，自定义组件（`components`）内部的文字是否也淡入。开启后组件收到的 `children` 会从字符串变为元素；`code` 组件内的文字始终保持字符串，不受影响。`highlight` 淡入不包 DOM，组件内文字本来就会淡入，无需此开关
+   * @description With `enableAnimation` and the `dom` fade, whether text inside custom `components` fades in too. When on, those components receive element `children` instead of strings; text inside a `code` component always stays a string. The `highlight` fade does not wrap DOM and already covers text inside components, so it does not need this option
+   * @default false
+   */
+  animateInsideComponents?: boolean;
 }
 
 type StreamStatus = 'loading' | 'done';
@@ -318,6 +324,6 @@ export type {
   TailConfig,
   Token,
   Tokens,
+  TypewriterConfig as TypewriterOption,
   XMarkdownProps,
 };
-export type { TypewriterConfig as TypewriterOption };
