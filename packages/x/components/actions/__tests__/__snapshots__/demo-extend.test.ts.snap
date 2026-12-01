@@ -161,13 +161,14 @@ exports[`renders components/actions/demo/fadeIn.tsx extend context correctly 1`]
         class="ant-pagination css-var-_r_1p_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -210,12 +211,12 @@ exports[`renders components/actions/demo/fadeIn.tsx extend context correctly 1`]
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -361,13 +362,14 @@ exports[`renders components/actions/demo/preset.tsx extend context correctly 1`]
       class="ant-pagination css-var-_r_19_ ant-pagination-simple"
     >
       <li
-        aria-disabled="true"
         class="ant-pagination-prev ant-pagination-disabled"
-        title="Previous Page"
       >
         <button
+          aria-disabled="true"
+          aria-label="Previous Page"
           class="ant-pagination-item-link"
           disabled=""
+          role="button"
           tabindex="-1"
           type="button"
         >
@@ -410,12 +412,12 @@ exports[`renders components/actions/demo/preset.tsx extend context correctly 1`]
         5
       </li>
       <li
-        aria-disabled="false"
         class="ant-pagination-next"
-        title="Next Page"
       >
         <button
+          aria-label="Next Page"
           class="ant-pagination-item-link"
+          role="button"
           tabindex="-1"
           type="button"
         >
@@ -825,7 +827,7 @@ exports[`renders components/actions/demo/sub.tsx extend context correctly 1`] = 
         <li
           aria-describedby="test-id"
           class="ant-dropdown-menu-item"
-          data-menu-id="rc-menu-uuid-share"
+          data-menu-id="rc-menu-uuid-test-id-share"
           role="menuitem"
           tabindex="-1"
         >
@@ -875,7 +877,7 @@ exports[`renders components/actions/demo/sub.tsx extend context correctly 1`] = 
         <li
           aria-describedby="test-id"
           class="ant-dropdown-menu-item ant-dropdown-menu-item-only-child"
-          data-menu-id="rc-menu-uuid-import"
+          data-menu-id="rc-menu-uuid-test-id-import"
           role="menuitem"
           tabindex="-1"
         >
@@ -906,7 +908,7 @@ exports[`renders components/actions/demo/sub.tsx extend context correctly 1`] = 
         <li
           aria-describedby="test-id"
           class="ant-dropdown-menu-item ant-dropdown-menu-item-danger"
-          data-menu-id="rc-menu-uuid-delete"
+          data-menu-id="rc-menu-uuid-test-id-delete"
           role="menuitem"
           tabindex="-1"
         >
@@ -1031,13 +1033,14 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
         class="ant-pagination css-var-_r_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -1080,12 +1083,12 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -1225,13 +1228,14 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
         class="ant-pagination css-var-_r_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -1274,12 +1278,12 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -1419,13 +1423,14 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
         class="ant-pagination css-var-_r_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -1468,12 +1473,12 @@ exports[`renders components/actions/demo/variant.tsx extend context correctly 1`
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
