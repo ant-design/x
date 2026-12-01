@@ -21,6 +21,12 @@ describe('Parser', () => {
     );
   });
 
+  it('should not double-escape text that marked has already escaped inside raw inline tags', () => {
+    const parser = new Parser();
+    const result = parser.parse('a <code>x &amp; y</code> b');
+    expect(result).toBe('<p>a <code>x &amp; y</code> b</p>\n');
+  });
+
   describe('openLinksInNewTab', () => {
     it('should add target="_blank" and rel="noopener noreferrer" to links when openLinksInNewTab is true', () => {
       const parser = new Parser({ openLinksInNewTab: true });
