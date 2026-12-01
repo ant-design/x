@@ -96,6 +96,11 @@ const testCases = [
     html: '<p><del>del</del></p>\n',
   },
   {
+    title: 'Not render del when the closing tilde is not right-flanking',
+    markdown: '~123 foo bar (~123)',
+    html: '<p>~123 foo bar (~123)</p>\n',
+  },
+  {
     title: 'Render table',
     markdown: `| Month    | Savings |
   | -------- | ------- |
@@ -923,5 +928,23 @@ describe('streaming', () => {
     // Tail should NOT be rendered because the content ends with an incomplete component
     const tailElement = container.querySelector('.xmd-tail');
     expect(tailElement).not.toBeInTheDocument();
+  });
+
+  it('should render tail on the last visible text when content ends with reference definition', () => {
+    // marked v16.2.0+ emits a standalone `def` token for reference definitions
+    // (e.g. `[foo]: https://x.com`). The tail should still be attached to the
+    // previous visible text token, not swallowed by the trailing `def` token.
+    const { container } = render(
+      <XMarkdown
+        content={'Visible paragraph.\n\n[foo]: https://x.com "foo"'}
+        streaming={{ hasNextChunk: true, tail: true }}
+      />,
+    );
+
+    const paragraphs = container.querySelectorAll('p');
+    expect(paragraphs.length).toBeGreaterThan(0);
+    const lastParagraph = paragraphs[paragraphs.length - 1];
+    const tailElement = lastParagraph?.querySelector('.xmd-tail');
+    expect(tailElement).toBeInTheDocument();
   });
 });
