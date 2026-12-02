@@ -1310,10 +1310,11 @@ describe('Mermaid Component', () => {
     // render and removes it afterwards, so streaming a diagram keeps changing the page height.
     it('should render into a hidden staging element that takes no layout space', async () => {
       let staging: HTMLElement | undefined;
-      let style: CSSStyleDeclaration | undefined;
+      let style: Record<string, string> | undefined;
       mockRender.mockImplementationOnce((_id: string, _code: string, el: HTMLElement) => {
         staging = el;
-        style = { ...el.style } as CSSStyleDeclaration;
+        const { position, height, overflow, visibility, display } = el.style;
+        style = { position, height, overflow, visibility, display };
         expect(el.parentElement).toBe(document.body);
         return Promise.resolve({ svg: '<svg />' });
       });
