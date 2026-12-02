@@ -44,6 +44,28 @@ enum RenderType {
 
 let uuid = 0;
 
+// 不传容器时，mermaid 每次渲染都会把临时节点 `div#d{id}` 直接挂到 document.body 下，
+// 量完尺寸再删掉。流式输出时这会反复撑高、缩回页面，导致整页抖动（#1742、#1947）。
+// 这里每次渲染改为先创建一个离屏暂存节点交给 mermaid：fixed 定位、高度为 0、溢出隐藏、
+// 不可见，不影响页面布局；宽度与 body 一致，使依赖父元素宽度的图（如甘特图）结果不变。
+// 不能用 display: none，mermaid 需要测量文字尺寸。渲染结束后立即移除。
+const createStagingElement = () => {
+  const staging = document.createElement('div');
+  staging.setAttribute('aria-hidden', 'true');
+  Object.assign(staging.style, {
+    position: 'fixed',
+    top: '0',
+    left: '0',
+    width: `${document.body.clientWidth}px`,
+    height: '0',
+    overflow: 'hidden',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+  });
+  document.body.appendChild(staging);
+  return staging;
+};
+
 const Mermaid: React.FC<MermaidProps> = React.memo((props) => {
   const {
     prefixCls: customizePrefixCls,
@@ -133,7 +155,13 @@ const Mermaid: React.FC<MermaidProps> = React.memo((props) => {
           const isValid = await mermaid.parse(code, { suppressErrors: true });
           if (!isValid) throw new Error('Invalid Mermaid syntax');
 
-          const { svg } = await mermaid.render(id, code);
+          const staging = createStagingElement();
+          let svg: string;
+          try {
+            ({ svg } = await mermaid.render(id, code, staging));
+          } finally {
+            staging.remove();
+          }
           // 丢弃已被新请求取代的结果，避免旧内容覆盖最新图表
           if (requestId !== requestRef.current || !containerRef.current) return;
           containerRef.current.innerHTML = svg;
