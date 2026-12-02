@@ -95,6 +95,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('graph TD; A-->B;'),
+          expect.any(HTMLElement),
         );
       });
 
@@ -345,6 +346,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('sequenceDiagram'),
+          expect.any(HTMLElement),
         );
       });
     });
@@ -839,6 +841,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('graph TD;'),
+          expect.any(HTMLElement),
         );
       });
     });
@@ -856,6 +859,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('你好 🚀'),
+          expect.any(HTMLElement),
         );
       });
     });
@@ -1113,6 +1117,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('Mixed'),
+          expect.any(HTMLElement),
         );
       });
     });
@@ -1126,6 +1131,7 @@ describe('Mermaid Component', () => {
         expect(mockRender).toHaveBeenCalledWith(
           expect.any(String),
           expect.stringContaining('A-->B;'),
+          expect.any(HTMLElement),
         );
       });
     });
@@ -1142,7 +1148,11 @@ describe('Mermaid Component', () => {
       render(<Mermaid>{withComments}</Mermaid>);
 
       await waitFor(() => {
-        expect(mockRender).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('%%'));
+        expect(mockRender).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.stringContaining('%%'),
+          expect.any(HTMLElement),
+        );
       });
     });
   });
@@ -1291,6 +1301,53 @@ describe('Mermaid Component', () => {
 
       const ids = mockRender.mock.calls.map((call) => call[0]);
       expect(new Set(ids).size).toBe(ids.length);
+    });
+  });
+
+  describe('Offscreen Staging', () => {
+    // https://github.com/ant-design/x/issues/1742
+    // Without a container mermaid mounts a temporary `div#d{id}` on document.body for every
+    // render and removes it afterwards, so streaming a diagram keeps changing the page height.
+    it('should render into a hidden staging element that takes no layout space', async () => {
+      let staging: HTMLElement | undefined;
+      let style: Record<string, string> | undefined;
+      mockRender.mockImplementationOnce((_id: string, _code: string, el: HTMLElement) => {
+        staging = el;
+        const { position, height, overflow, visibility, display } = el.style;
+        style = { position, height, overflow, visibility, display };
+        expect(el.parentElement).toBe(document.body);
+        return Promise.resolve({ svg: '<svg />' });
+      });
+
+      render(<Mermaid>{mermaidContent}</Mermaid>);
+      await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
+
+      expect(staging).toHaveAttribute('aria-hidden', 'true');
+      expect(style?.position).toBe('fixed');
+      expect(style?.height).toBe('0px');
+      expect(style?.overflow).toBe('hidden');
+      expect(style?.visibility).toBe('hidden');
+      expect(style?.display).not.toBe('none');
+    });
+
+    it('should remove the staging element once the render settles', async () => {
+      const bodyChildren = document.body.childElementCount;
+      render(<Mermaid>{mermaidContent}</Mermaid>);
+      await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
+      const staging = mockRender.mock.calls[0][2] as HTMLElement;
+
+      await waitFor(() => expect(staging.isConnected).toBe(false));
+      // Only the rendered component remains; no staging element is left in the body.
+      expect(document.body.childElementCount).toBe(bodyChildren + 1);
+    });
+
+    it('should remove the staging element when the render fails', async () => {
+      mockRender.mockRejectedValueOnce(new Error('render failed'));
+      render(<Mermaid>{mermaidContent}</Mermaid>);
+      await waitFor(() => expect(mockRender).toHaveBeenCalledTimes(1));
+      const staging = mockRender.mock.calls[0][2] as HTMLElement;
+
+      await waitFor(() => expect(staging.isConnected).toBe(false));
     });
   });
 
