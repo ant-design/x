@@ -55,13 +55,19 @@ const LOOKBEHIND = /\(\?<[=!]/; // Safari 16.4
 // marked probes lookbehind support and falls back when it's missing.
 const LOOKBEHIND_PROBE = /try\s*\{\s*return\s*!!\s*new RegExp\(\s*["']\(\?<=/;
 
-const CONDITIONS = ['browser', 'import', 'module', 'default'];
-const pickExport = (target: any): string | null => {
+type Kind = 'import' | 'require';
+const CONDITIONS: Record<Kind, Set<string>> = {
+  import: new Set(['browser', 'import', 'module', 'default']),
+  require: new Set(['browser', 'require', 'default']),
+};
+// Conditions match in the order the package lists them, like Node and bundlers do.
+const pickExport = (target: any, kind: Kind): string | null => {
   if (typeof target === 'string') return target;
-  if (Array.isArray(target)) return pickExport(target[0]);
+  if (Array.isArray(target)) return pickExport(target[0], kind);
   if (target && typeof target === 'object') {
-    for (const condition of CONDITIONS) {
-      const found = target[condition] != null && pickExport(target[condition]);
+    for (const condition of Object.keys(target)) {
+      if (!CONDITIONS[kind].has(condition)) continue;
+      const found = pickExport(target[condition], kind);
       if (found) return found;
     }
   }
@@ -88,7 +94,7 @@ const resolveFile = (file: string) => {
 };
 
 // The file a browser bundler picks for `name` / `name/sub`.
-const resolveBrowserEntry = (specifier: string, from: string) => {
+const resolveBrowserEntry = (specifier: string, from: string, kind: Kind) => {
   const parts = specifier.split('/');
   const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
   const sub = specifier.slice(name.length) ? `.${specifier.slice(name.length)}` : '.';
@@ -101,12 +107,12 @@ const resolveBrowserEntry = (specifier: string, from: string) => {
       typeof exports === 'object' &&
       !Array.isArray(exports) &&
       Object.keys(exports).some((key) => key.startsWith('.'));
-    entry = pickExport(isMap ? exports[sub] : sub === '.' ? exports : null);
+    entry = pickExport(isMap ? exports[sub] : sub === '.' ? exports : null, kind);
   }
   if (!entry && sub === '.') {
     entry =
       (typeof manifest.browser === 'string' && manifest.browser) ||
-      manifest.module ||
+      (kind === 'import' && manifest.module) ||
       manifest.main ||
       'index.js';
   }
@@ -129,15 +135,22 @@ const scanDependencies = () => {
   const problems: string[] = [];
   const seen = new Set<string>();
   const queue: string[] = [];
-  const enqueue = (specifier: string, from: string) => {
-    if (SKIP.has(specifier) || specifier.startsWith('node:')) return;
-    const file = specifier.startsWith('.')
-      ? resolveFile(path.resolve(path.dirname(from), specifier))
-      : resolveBrowserEntry(specifier, from);
+  const add = (file: string | null) => {
     if (file && !seen.has(file)) {
       seen.add(file);
       queue.push(file);
     }
+  };
+  // A bundler may reach a package through either `import` or `require` (an ESM wrapper can
+  // re-export CommonJS), so every package entry is scanned for both conditions.
+  const enqueue = (specifier: string, from: string) => {
+    if (SKIP.has(specifier) || specifier.startsWith('node:')) return;
+    if (specifier.startsWith('.')) {
+      add(resolveFile(path.resolve(path.dirname(from), specifier)));
+      return;
+    }
+    add(resolveBrowserEntry(specifier, from, 'import'));
+    add(resolveBrowserEntry(specifier, from, 'require'));
   };
   for (const name of Object.keys(pkg.dependencies)) enqueue(name, pkgRoot);
 
