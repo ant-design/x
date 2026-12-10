@@ -27,6 +27,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     protectCustomTagNewlines,
     disableCustomTagBlockMarkdown,
     escapeRawHtml,
+    cjkFriendly = true,
     debug,
     disableDefaultStyles,
   } = props;
@@ -89,6 +90,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
         protectCustomTagNewlines,
         disableCustomTagBlockMarkdown,
         escapeRawHtml,
+        cjkFriendly,
       }),
     [
       config,
@@ -98,6 +100,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
       protectCustomTagNewlines,
       disableCustomTagBlockMarkdown,
       escapeRawHtml,
+      cjkFriendly,
     ],
   );
 

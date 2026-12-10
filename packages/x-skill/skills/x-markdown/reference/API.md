@@ -15,6 +15,7 @@
 | protectCustomTagNewlines | Whether to protect blank-line paragraph breaks inside custom tags so paragraph splitting does not break the tag structure | `boolean` | `false` |
 | disableCustomTagBlockMarkdown | Whether to disable block Markdown parsing inside custom tags so lists, headings, blockquotes, and other block Markdown are not parsed; inline Markdown still works | `boolean` | `false` |
 | escapeRawHtml | Escape raw HTML in Markdown as plain text (do not parse as real HTML), to prevent XSS while keeping content visible | `boolean` | `false` |
+| cjkFriendly | Make bold, italic and strikethrough work next to CJK text (e.g. `**重点：**请注意`); ASCII-only content is parsed exactly as before. Set `false` to follow CommonMark strictly | `boolean` | `true` |
 | debug | Enable debug mode (performance overlay) | `boolean` | `false` |
 
 ### StreamingOption

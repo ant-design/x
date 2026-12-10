@@ -1,4 +1,5 @@
-import { Marked, Renderer, Token, Tokens } from 'marked';
+import { Marked, type MarkedExtension, Renderer, Token, Tokens } from 'marked';
+import markedCjkFriendly from 'marked-cjk-friendly';
 import { XMarkdownProps } from '../interface';
 
 type ParserOptions = {
@@ -9,7 +10,10 @@ type ParserOptions = {
   protectCustomTagNewlines?: boolean;
   disableCustomTagBlockMarkdown?: boolean;
   escapeRawHtml?: boolean;
+  cjkFriendly?: boolean;
 };
+
+type Tokenize = (...args: unknown[]) => unknown;
 
 type ParseOptions = {
   injectTail?: boolean;
@@ -76,8 +80,44 @@ class Parser {
     this.configureCodeRenderer();
     this.configureHtmlEscapeRenderer();
     this.configureTailInjection();
+    this.configureCjkFriendly();
     // User config at last
     this.markdownInstance.use(options.markedConfig || {});
+  }
+
+  /**
+   * CommonMark only lets `**` / `*` / `~~` close when the side facing the outer
+   * text is whitespace or punctuation, so `**重点：**请注意` stays literal and
+   * flickers between bold and `**` while streaming. marked-cjk-friendly treats
+   * CJK characters like punctuation for that check; ASCII-only input is parsed
+   * exactly as before. Its tokenizers mirror marked internals, so every failure
+   * degrades to marked's own behaviour: if the factory throws, no override is
+   * registered; if a tokenizer throws, it returns `false`, which makes marked
+   * fall back to its built-in tokenizer.
+   */
+  private configureCjkFriendly() {
+    if (this.options.cjkFriendly === false) return;
+
+    let tokenizer: Record<string, Tokenize> | undefined;
+    try {
+      tokenizer = markedCjkFriendly().tokenizer as Record<string, Tokenize> | undefined;
+    } catch {
+      return;
+    }
+    if (!tokenizer) return;
+
+    const safeTokenizer: Record<string, Tokenize> = {};
+    for (const name of Object.keys(tokenizer)) {
+      const tokenize = tokenizer[name];
+      safeTokenizer[name] = function (this: unknown, ...args: unknown[]) {
+        try {
+          return tokenize.apply(this, args);
+        } catch {
+          return false;
+        }
+      };
+    }
+    this.markdownInstance.use({ tokenizer: safeTokenizer } as MarkedExtension);
   }
 
   private configureHtmlEscapeRenderer() {
