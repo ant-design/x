@@ -55,14 +55,19 @@ describe('cjkFriendly', () => {
       '~~.~~*',
       ' ~_*~a(,, ',
       ',],`~_~b',
+      // Non-ASCII but not CJK.
+      '~*~é',
+      'é~*~',
+      '**x:**é',
+      'café**(x)**',
     ];
     for (const md of cases) {
       expect(inline(md)).toBe(inline(md, { cjkFriendly: false }));
     }
   });
 
-  it('leaves random ASCII-only input untouched', () => {
-    const alphabet = ['*', '~', '_', 'a', 'b', '.', ',', ' ', '(', ')', '!', '`', '[', ']'];
+  it('leaves random input without CJK untouched', () => {
+    const alphabet = ['*', '~', '_', 'a', 'b', '.', ',', ' ', '(', ')', '!', '`', '[', ']', 'é', '😀'];
     let seed = 2102;
     const random = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -80,6 +85,10 @@ describe('cjkFriendly', () => {
     expect(inline('**(code)**\u{30000}')).toBe('<p><strong>(code)</strong>\u{30000}</p>');
     expect(inline('\u{20000}**(code)**')).toBe('<p>\u{20000}<strong>(code)</strong></p>');
     expect(inline('漢︀**(code)**')).toBe('<p>漢︀<strong>(code)</strong></p>');
+    expect(inline('漢\u{E0100}**(code)**')).toBe('<p>漢\u{E0100}<strong>(code)</strong></p>');
+    expect(inline('**x:**\u{30000}')).toBe('<p><strong>x:</strong>\u{30000}</p>');
+    // An emoji is a surrogate pair too, but not CJK.
+    expect(inline('😀**(code)**')).toBe(inline('😀**(code)**', { cjkFriendly: false }));
   });
 
   it('never parses a subtree twice on deeply nested emphasis', () => {
