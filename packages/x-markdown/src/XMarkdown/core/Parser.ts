@@ -13,25 +13,25 @@ type ParserOptions = {
   cjkFriendly?: boolean;
 };
 
-type Tokenize = (...args: unknown[]) => unknown;
+type Tokenize = (
+  this: { lexer: object },
+  src: string,
+  maskedSrc: string,
+  prevChar?: string,
+) => unknown;
 
-// Han, kana, Hangul, Bopomofo, CJK symbols / punctuation and fullwidth forms, plus astral Han.
-const CJK_CHAR =
-  /[\u1100-\u11FF\u2E80-\u2FDF\u3000-\u303F\u3040-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD87F][\uDC00-\uDFFF]/;
+const NON_ASCII = /[^\x00-\x7F]/;
 
-/**
- * Whether a CJK character sits next to one of the token's delimiter runs, i.e. whether the
- * CJK-friendly flanking rules can decide differently from CommonMark at all.
- */
-const touchesCjk = (raw: string, src: string, prevChar: string) => {
+/** Whether a non-ASCII character sits next to one of the token's delimiter runs. */
+const touchesNonAscii = (raw: string, src: string, prevChar: string) => {
   const open = /^[*_~]+/.exec(raw)?.[0].length ?? 0;
   const close = /[*_~]+$/.exec(raw)?.[0].length ?? 0;
   return [
-    prevChar.slice(-2),
+    prevChar,
     raw.slice(open, open + 2),
     raw.slice(Math.max(open, raw.length - close - 2), raw.length - close),
     src.slice(raw.length, raw.length + 2),
-  ].some((chars) => CJK_CHAR.test(chars));
+  ].some((chars) => NON_ASCII.test(chars));
 };
 
 type ParseOptions = {
@@ -128,18 +128,36 @@ class Parser {
     const safeTokenizer: Record<string, Tokenize> = {};
     for (const name of Object.keys(tokenizer)) {
       const tokenize = tokenizer[name];
-      // Only take the extension's token when a delimiter touches CJK text; everything else
-      // (no match, ASCII-only boundaries, a throw) falls back to marked's own tokenizer, so
-      // non-CJK input and options such as `pedantic` behave exactly as before.
-      safeTokenizer[name] = function (this: unknown, ...args: unknown[]) {
+      // Probe the extension and marked's built-in tokenizer with child parsing stubbed out, so
+      // only the delimiter decision is compared. Same match: marked handles it. Different
+      // match: the extension wins only when a non-ASCII character touches a delimiter run, and
+      // only then are its children parsed. ASCII-only input stays identical to marked (the
+      // extension's own `del` disagrees with GFM on e.g. `~.~*`), `pedantic` keeps working,
+      // and no subtree is parsed twice.
+      safeTokenizer[name] = function (
+        this: { lexer: object },
+        src: string,
+        maskedSrc: string,
+        prevChar = '',
+      ) {
         try {
-          const token = tokenize.apply(this, args) as { raw?: unknown } | undefined;
-          const [src, , prevChar] = args;
-          return token &&
-            typeof token.raw === 'string' &&
-            touchesCjk(token.raw, String(src), typeof prevChar === 'string' ? prevChar : '')
-            ? token
-            : false;
+          const builtin = (Object.getPrototypeOf(this) as Record<string, Tokenize | undefined>)[
+            name
+          ];
+          const lexer = this.lexer;
+          let mine: { type?: unknown; raw?: unknown } | undefined;
+          let base: { type?: unknown; raw?: unknown } | undefined;
+          this.lexer = Object.create(lexer, { inlineTokens: { value: () => [] } });
+          try {
+            mine = tokenize.call(this, src, maskedSrc, prevChar) as typeof mine;
+            base = builtin?.call(this, src, maskedSrc, prevChar) as typeof base;
+          } finally {
+            this.lexer = lexer;
+          }
+          if (!mine || typeof mine.raw !== 'string') return false;
+          if (base && base.type === mine.type && base.raw === mine.raw) return false;
+          if (!touchesNonAscii(mine.raw, src, prevChar)) return false;
+          return tokenize.call(this, src, maskedSrc, prevChar);
         } catch {
           return false;
         }

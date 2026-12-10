@@ -76,6 +76,28 @@ describe('cjkFriendly', () => {
     }
   });
 
+  it('handles astral Han and variation selectors next to delimiters', () => {
+    expect(inline('**(code)**\u{30000}')).toBe('<p><strong>(code)</strong>\u{30000}</p>');
+    expect(inline('\u{20000}**(code)**')).toBe('<p>\u{20000}<strong>(code)</strong></p>');
+    expect(inline('漢︀**(code)**')).toBe('<p>漢︀<strong>(code)</strong></p>');
+  });
+
+  it('never parses a subtree twice on deeply nested emphasis', () => {
+    for (const [left, right] of [
+      ['a ', ' a'],
+      ['中', '中'],
+    ]) {
+      let md = 'z';
+      for (let i = 0; i < 20; i += 1) {
+        const delimiter = i % 2 ? '*' : '**';
+        md = `${delimiter}${left}${md}${right}${delimiter}`;
+      }
+      const start = Date.now();
+      inline(md);
+      expect(Date.now() - start).toBeLessThan(1000);
+    }
+  });
+
   it('keeps pedantic mode as before', () => {
     const markedConfig = { pedantic: true };
     expect(inline('**foo:**bar', { markedConfig })).toBe(
