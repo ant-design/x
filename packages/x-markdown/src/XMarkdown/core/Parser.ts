@@ -20,7 +20,7 @@ type Tokenize = (
   prevChar?: string,
 ) => unknown;
 
-const NON_ASCII = /[^\x00-\x7F]/;
+const NON_ASCII = /[\u0080-\uFFFF]/;
 
 /** Whether a non-ASCII character sits next to one of the token's delimiter runs. */
 const touchesNonAscii = (raw: string, src: string, prevChar: string) => {
