@@ -57,7 +57,7 @@
     "dompurify": "^3.2.6",
     "html-react-parser": "^5.2.13",
     "katex": "^0.16.22",
-    "marked": "^18.4.0"
+    "marked": "18.0.10"
   },
   "devDependencies": {
     "@playwright/experimental-ct-react": "^1.56.1",
@@ -69,6 +69,8 @@
     "@types/react-dom": "^19.0.2",
     "@types/react-syntax-highlighter": "^15.5.13",
     "@umijs/mako": "^0.11.10",
+    "acorn": "^8.16.0",
+    "acorn-walk": "^8.3.5",
     "markdown-it": "^14.0.0",
     "markdown-it-katex": "^2.0.3",
     "react": "^19.0.0",
