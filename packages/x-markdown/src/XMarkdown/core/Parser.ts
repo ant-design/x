@@ -15,6 +15,25 @@ type ParserOptions = {
 
 type Tokenize = (...args: unknown[]) => unknown;
 
+// Han, kana, Hangul, Bopomofo, CJK symbols / punctuation and fullwidth forms, plus astral Han.
+const CJK_CHAR =
+  /[\u1100-\u11FF\u2E80-\u2FDF\u3000-\u303F\u3040-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD87F][\uDC00-\uDFFF]/;
+
+/**
+ * Whether a CJK character sits next to one of the token's delimiter runs, i.e. whether the
+ * CJK-friendly flanking rules can decide differently from CommonMark at all.
+ */
+const touchesCjk = (raw: string, src: string, prevChar: string) => {
+  const open = /^[*_~]+/.exec(raw)?.[0].length ?? 0;
+  const close = /[*_~]+$/.exec(raw)?.[0].length ?? 0;
+  return [
+    prevChar.slice(-2),
+    raw.slice(open, open + 2),
+    raw.slice(Math.max(open, raw.length - close - 2), raw.length - close),
+    src.slice(raw.length, raw.length + 2),
+  ].some((chars) => CJK_CHAR.test(chars));
+};
+
 type ParseOptions = {
   injectTail?: boolean;
 };
@@ -109,9 +128,18 @@ class Parser {
     const safeTokenizer: Record<string, Tokenize> = {};
     for (const name of Object.keys(tokenizer)) {
       const tokenize = tokenizer[name];
+      // Only take the extension's token when a delimiter touches CJK text; everything else
+      // (no match, ASCII-only boundaries, a throw) falls back to marked's own tokenizer, so
+      // non-CJK input and options such as `pedantic` behave exactly as before.
       safeTokenizer[name] = function (this: unknown, ...args: unknown[]) {
         try {
-          return tokenize.apply(this, args);
+          const token = tokenize.apply(this, args) as { raw?: unknown } | undefined;
+          const [src, , prevChar] = args;
+          return token &&
+            typeof token.raw === 'string' &&
+            touchesCjk(token.raw, String(src), typeof prevChar === 'string' ? prevChar : '')
+            ? token
+            : false;
         } catch {
           return false;
         }

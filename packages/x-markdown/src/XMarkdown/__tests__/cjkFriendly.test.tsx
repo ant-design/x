@@ -50,13 +50,40 @@ describe('cjkFriendly', () => {
       '**注意**：内容',
       '价格是 2**3** 次方',
       '~~del~~ and ~one~',
+      // The extension's own del tokenizer disagrees with GFM here; ASCII must not reach it.
+      '~.~*',
+      '~~.~~*',
+      ' ~_*~a(,, ',
+      ',],`~_~b',
     ];
     for (const md of cases) {
       expect(inline(md)).toBe(inline(md, { cjkFriendly: false }));
     }
   });
 
-  it('can be turned off to restore marked's default emphasis rules', () => {
+  it('leaves random ASCII-only input untouched', () => {
+    const alphabet = ['*', '~', '_', 'a', 'b', '.', ',', ' ', '(', ')', '!', '`', '[', ']'];
+    let seed = 2102;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < 3000; i += 1) {
+      let md = '';
+      const length = 2 + Math.floor(random() * 9);
+      for (let j = 0; j < length; j += 1) md += alphabet[Math.floor(random() * alphabet.length)];
+      expect(inline(md)).toBe(inline(md, { cjkFriendly: false }));
+    }
+  });
+
+  it('keeps pedantic mode as before', () => {
+    const markedConfig = { pedantic: true };
+    expect(inline('**foo:**bar', { markedConfig })).toBe(
+      inline('**foo:**bar', { markedConfig, cjkFriendly: false }),
+    );
+  });
+
+  it("can be turned off to restore marked's default emphasis rules", () => {
     expect(inline('这是**加粗：**后文', { cjkFriendly: false })).toBe('<p>这是**加粗：**后文</p>');
     const { container } = render(<XMarkdown content="这是**加粗：**后文" cjkFriendly={false} />);
     expect(container.querySelector('strong')).toBeNull();
