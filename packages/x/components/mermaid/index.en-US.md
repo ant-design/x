@@ -56,7 +56,7 @@ Mermaid's browser requirements come from [mermaid](https://github.com/mermaid-js
 | --- | --- | --- | --- | --- |
 | >= 98 | >= 94 | >= 98 | >= 16.4 | >= 84 |
 
-To support older browsers, transpile `mermaid` (and `@mermaid-js/parser`) in your build, because class static blocks are syntax and cannot be polyfilled, and add polyfills for `structuredClone` and `Object.hasOwn` (e.g. core-js). Apps that don't use the Mermaid component are not affected.
+To support older browsers, transpile `mermaid` (and `@mermaid-js/parser`) in your build, because class static blocks are syntax and cannot be polyfilled, and add polyfills for `structuredClone` and `Object.hasOwn` (e.g. core-js). Apps that use the ESM entry and tree-shake Mermaid away are not affected; importing other components through the CommonJS root entry (`lib/index.js`) still loads `mermaid`, so those apps need the same transpiling and polyfills.
 
 ## FAQ
 
