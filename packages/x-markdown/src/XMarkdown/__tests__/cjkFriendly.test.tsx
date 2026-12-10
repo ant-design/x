@@ -56,7 +56,7 @@ describe('cjkFriendly', () => {
     }
   });
 
-  it('can be turned off to follow CommonMark strictly', () => {
+  it('can be turned off to restore marked's default emphasis rules', () => {
     expect(inline('这是**加粗：**后文', { cjkFriendly: false })).toBe('<p>这是**加粗：**后文</p>');
     const { container } = render(<XMarkdown content="这是**加粗：**后文" cjkFriendly={false} />);
     expect(container.querySelector('strong')).toBeNull();

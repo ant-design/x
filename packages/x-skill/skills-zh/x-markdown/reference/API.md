@@ -15,7 +15,7 @@
 | protectCustomTagNewlines | 是否保护自定义标签内部的空行分段，避免段落切分破坏标签结构 | `boolean` | `false` |
 | disableCustomTagBlockMarkdown | 是否禁用自定义标签内的块级 Markdown 解析，避免列表、标题、引用等被解析；行内 Markdown 仍会生效 | `boolean` | `false` |
 | escapeRawHtml | 是否将 Markdown 中的原始 HTML 转义为纯文本展示（不解析为真实 HTML），用于防 XSS 同时保留内容 | `boolean` | `false` |
-| cjkFriendly | 让加粗、斜体、删除线在中日韩文字旁正常生效（如 `**重点：**请注意`），纯英文内容解析不变；设为 `false` 严格遵循 CommonMark | `boolean` | `true` |
+| cjkFriendly | 让加粗、斜体、删除线在中日韩文字旁正常生效（如 `**重点：**请注意`），纯英文内容解析不变；设为 `false` 关闭该扩展，使用 marked 默认的强调规则 | `boolean` | `true` |
 | debug | 是否开启调试模式（显示性能监控浮层） | `boolean` | `false` |
 
 ### StreamingOption
