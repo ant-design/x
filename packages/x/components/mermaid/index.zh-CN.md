@@ -49,6 +49,16 @@ tag: 2.1.0
 
 <ComponentTokenTable component="Mermaid"></ComponentTokenTable>
 
+## 兼容环境
+
+Mermaid 组件的浏览器要求取决于 [mermaid](https://github.com/mermaid-js/mermaid) 本身。mermaid 11 用到了 class 静态块语法、`structuredClone` 和 `Object.hasOwn`，因此要求：
+
+| Edge | Firefox | Chrome | Safari / iOS | Opera |
+| --- | --- | --- | --- | --- |
+| >= 98 | >= 94 | >= 98 | >= 16.4 | >= 84 |
+
+如果需要支持更低版本，class 静态块是语法，无法通过 polyfill 补齐，需要在业务构建中转译 `mermaid`（以及 `@mermaid-js/parser`），同时引入 `structuredClone`、`Object.hasOwn` 的 polyfill（如 core-js）。未使用 Mermaid 组件时不受影响。
+
 ## FAQ
 
 ### 使用 `config` 时，如何避免重复渲染或重复初始化？

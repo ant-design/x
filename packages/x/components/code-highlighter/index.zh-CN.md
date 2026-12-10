@@ -56,3 +56,13 @@ CodeHighlighter 组件用于需要展示带有语法高亮的代码片段的场�
 ## 主题变量（Design Token）
 
 <ComponentTokenTable component="CodeHighlighter"></ComponentTokenTable>
+
+## 兼容环境
+
+CodeHighlighter 的语法高亮基于 [react-syntax-highlighter](https://github.com/react-syntax-highlighter/react-syntax-highlighter)，它依赖的 refractor 用到了 `Object.hasOwn`，因此要求：
+
+| Edge | Firefox | Chrome | Safari / iOS | Opera |
+| --- | --- | --- | --- | --- |
+| >= 93 | >= 92 | >= 93 | >= 15.4 | >= 79 |
+
+如果需要支持更低版本，请在业务中引入 `Object.hasOwn` 的 polyfill（如 core-js）。
