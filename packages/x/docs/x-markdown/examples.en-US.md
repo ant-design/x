@@ -19,6 +19,7 @@ Use this page to get a minimal setup for rendering LLM Markdown output.
 <code src="./demo/components/codeHighlighter.tsx" title="Component Extension" description="Map code block to CodeHighlighter"></code>
 <code src="./demo/codeDemo/supersets.tsx" title="Plugin Extension" description="Extend Markdown syntax"></code>
 <code src="./demo/codeDemo/escape-raw-html.tsx" title="Security & Links" description="Escape raw HTML and open links in new tab; see Streaming format demo for dompurifyConfig"></code>
+<code src="./demo/codeDemo/cjk-friendly.tsx" title="CJK Emphasis" description="Bold, italic and strikethrough work right next to CJK text, e.g. `**重点：**请注意`"></code>
 
 ## API
 
@@ -40,6 +41,7 @@ Use this page to get a minimal setup for rendering LLM Markdown output.
 | protectCustomTagNewlines | Whether to protect blank-line paragraph breaks inside custom tags so paragraph splitting does not break the tag structure | `boolean` | `false` |
 | disableCustomTagBlockMarkdown | Whether to disable block Markdown parsing inside custom tags so lists, headings, blockquotes, and other block Markdown are not parsed; inline Markdown still works | `boolean` | `false` |
 | escapeRawHtml | Escape raw HTML in Markdown as plain text (do not parse as real HTML), to prevent XSS while keeping content visible | `boolean` | `false` |
+| cjkFriendly | Whether bold, italic and strikethrough work next to CJK text. Under CommonMark, `**重点：**请注意` (punctuation before the closing `**`, CJK right after it) is not bold; when enabled, CJK characters count as punctuation for that check. ASCII-only content is parsed exactly as before | `boolean` | `true` |
 | disableDefaultStyles | Disable built-in default styles for tags. Pass `true` to disable all, or an array to disable specific tags (e.g. `['ul', 'ol', 'li']`), useful to prevent default styles from polluting elements inside custom components | `boolean \| Array<'p' \| 'ul' \| 'ol' \| 'li' \| 'pre' \| 'code' \| 'table' \| 'th' \| 'td' \| 'img' \| 'hr'>` | `false` |
 | debug | Enable debug mode (performance overlay) | `boolean` | `false` |
 

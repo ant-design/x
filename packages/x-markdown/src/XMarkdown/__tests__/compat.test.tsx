@@ -6,7 +6,7 @@
  * nobody polyfills built-in methods for us. A dependency release that starts
  * using newer syntax or methods (marked 18.0.11 added `Object.hasOwn`) would
  * silently break rendering on older mobile WebViews, so:
- *   1. the parser marked is pinned to an exact version;
+ *   1. marked and its CJK extension are pinned to exact versions;
  *   2. every runtime dependency (and the files it imports) is scanned for
  *      syntax and methods above the floor — CI installs without a lockfile,
  *      so this also catches `^` ranges drifting to a newer release;
@@ -197,9 +197,9 @@ const scanDependencies = () => {
 };
 
 describe('browser compatibility floor', () => {
-  it('pins marked to an exact version', () => {
-    // A range lets consumers resolve a newer marked than the one tested here.
-    expect(pkg.dependencies.marked).toMatch(/^\d+\.\d+\.\d+$/);
+  it.each(['marked', 'marked-cjk-friendly'])('pins %s to an exact version', (name) => {
+    // A range lets consumers resolve a newer release than the one tested here.
+    expect(pkg.dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it('dependencies use no syntax or built-ins above the floor', () => {

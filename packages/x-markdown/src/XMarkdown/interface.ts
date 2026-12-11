@@ -302,6 +302,12 @@ interface XMarkdownProps {
    * @default false
    */
   escapeRawHtml?: boolean;
+  /**
+   * @description 是否让强调、加粗、删除线在中日韩文字旁正常生效。CommonMark 下 `**重点：**请注意` 这类以标点结尾且紧跟中文的写法不会加粗，开启后按标点处理中日韩字符；纯英文内容的解析不变
+   * @description Whether emphasis, strong and strikethrough work next to CJK text. Under CommonMark, `**重点：**请注意` (punctuation before the closing `**`, CJK right after it) is not bold; when enabled, CJK characters count as punctuation for that check. ASCII-only content is parsed exactly as before
+   * @default true
+   */
+  cjkFriendly?: boolean;
   /*
    * @description 是否启用调试模式，显示性能监控浮层，包含 FPS、内存占用、渲染时间等关键指标
    * @description Whether to enable debug mode, displaying performance monitoring overlay with FPS, memory usage, render time and other key metrics
