@@ -57,3 +57,13 @@ For common properties, refer to: [Common Properties](/docs/react/common-props).
 ## Theme Variables (Design Token)
 
 <ComponentTokenTable component="CodeHighlighter"></ComponentTokenTable>
+
+## Browser Support
+
+CodeHighlighter highlights code with [react-syntax-highlighter](https://github.com/react-syntax-highlighter/react-syntax-highlighter), whose refractor dependency uses `Object.hasOwn`, so it requires:
+
+| Edge | Firefox | Chrome | Safari / iOS | Opera |
+| --- | --- | --- | --- | --- |
+| >= 93 | >= 92 | >= 93 | >= 15.4 | >= 79 |
+
+To support older browsers, add a polyfill for `Object.hasOwn` (e.g. core-js) in your app.

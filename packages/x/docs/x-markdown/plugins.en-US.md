@@ -17,7 +17,7 @@ Using plugins enables `@ant-design/x-markdown` to support more extended features
 ### Plugins can be imported from `@ant-design/x-markdown/plugins/plugin-name`.
 
 ```tsx
-import Latex from '@ant-design/x-markdown/plugins/latex';
+import Latex from '@ant-design/x-markdown/plugins/Latex';
 ```
 
 ### Browser Import

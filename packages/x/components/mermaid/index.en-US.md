@@ -48,6 +48,16 @@ tag: 2.1.0
 
 <ComponentTokenTable component="Mermaid"></ComponentTokenTable>
 
+## Browser Support
+
+Mermaid's browser requirements come from [mermaid](https://github.com/mermaid-js/mermaid) itself. mermaid 11 uses class static blocks, `structuredClone` and `Object.hasOwn`, so it requires:
+
+| Edge | Firefox | Chrome | Safari / iOS | Opera |
+| --- | --- | --- | --- | --- |
+| >= 98 | >= 94 | >= 98 | >= 16.4 | >= 84 |
+
+To support older browsers, transpile `mermaid` (and `@mermaid-js/parser`) in your build, because class static blocks are syntax and cannot be polyfilled, and add polyfills for `structuredClone`, `Object.hasOwn` and `Array.prototype.at` (e.g. core-js). Apps that use the ESM entry and tree-shake Mermaid away are not affected; importing other components through the CommonJS root entry (`lib/index.js`) still loads `mermaid`, so those apps need the same transpiling and polyfills.
+
 ## FAQ
 
 ### How to avoid unnecessary re-renders or re-initialization when using `config`?
