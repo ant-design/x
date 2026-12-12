@@ -197,6 +197,25 @@ describe('Conversations Component', () => {
       const { queryByText } = render(<Conversations items={items} groupable={false} />);
       expect(queryByText('pinned')).not.toBeInTheDocument();
     });
+
+    it('should call onExpand once per click in controlled collapsible mode', () => {
+      const onExpand = jest.fn();
+      const { getByText } = render(
+        <Conversations
+          items={items}
+          groupable={{
+            collapsible: true,
+            expandedKeys: ['pinned'],
+            onExpand,
+          }}
+        />,
+      );
+
+      fireEvent.click(getByText('pinned'));
+
+      expect(onExpand).toHaveBeenCalledTimes(1);
+      expect(onExpand).toHaveBeenCalledWith([]);
+    });
   });
 
   describe('with shortcut keys', () => {
