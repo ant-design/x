@@ -233,6 +233,22 @@ describe('useTypewriter', () => {
       expect(outputs.some((o) => o === 'Run `a.b.c` now.' || o === 'Run `a.b.c` now.\n')).toBe(true);
     });
 
+    it('keeps leading spaces as configured delimiters outside fenced code', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      rerender({ input: ' a b', typewriter: config, active: true });
+      expect(drain(result)).toEqual(['', ' ', ' a ', ' a b']);
+    });
+
+    it('ignores space delimiters in code and resumes them after an indented closing fence', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const code = '~~~\n   a b\n  ~~~\n';
+      const input = `${code} c`;
+      rerender({ input, typewriter: config, active: true });
+      expect(drain(result)).toEqual(['', '~~~\n', '~~~\n   a b\n', code, `${code} `, input]);
+    });
+
     it.each([
       ['  ```js', '```'],
       ['~~~ts', '   ~~~'],
