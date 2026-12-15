@@ -203,6 +203,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       // Match useStreaming: up to three spaces can precede either fence.
       if (char === ' ' && scan.lineFenceLen === 0 && scan.lineIndent < 3) {
         scan.lineIndent += 1;
+        if (!scan.inFence && delimiters.has(char)) scan.boundaries.push(i + 1);
         continue;
       }
       if ((char === '`' || char === '~') && (scan.lineFenceLen === 0 || scan.lineFenceChar === char)) {
