@@ -151,6 +151,7 @@ interface BoundaryScan {
   fenceLen: number;
   /** Leading `/~ run of the current line, while still at the line start */
   atLineStart: boolean;
+  lineIndent: number;
   lineFenceChar: string;
   lineFenceLen: number;
   inInlineCode: boolean;
@@ -163,6 +164,7 @@ const initialScan = (): BoundaryScan => ({
   fenceChar: '',
   fenceLen: 0,
   atLineStart: true,
+  lineIndent: 0,
   lineFenceChar: '',
   lineFenceLen: 0,
   inInlineCode: false,
@@ -186,6 +188,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inFence = false;
         }
       }
+      scan.lineIndent = 0;
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
       scan.atLineStart = true;
@@ -197,6 +200,11 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       continue;
     }
     if (scan.atLineStart) {
+      // Match useStreaming: up to three spaces can precede either fence.
+      if (char === ' ' && scan.lineFenceLen === 0 && scan.lineIndent < 3) {
+        scan.lineIndent += 1;
+        continue;
+      }
       if ((char === '`' || char === '~') && (scan.lineFenceLen === 0 || scan.lineFenceChar === char)) {
         scan.lineFenceChar = char;
         scan.lineFenceLen += 1;
@@ -208,7 +216,11 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         scan.inInlineCode = scan.lineFenceLen % 2 === 1;
       }
     }
-    if (scan.inFence) continue;
+    if (scan.inFence) {
+      // A closing run followed by non-whitespace is part of the code.
+      if (scan.lineFenceLen >= 3 && !/\s/.test(char)) scan.lineFenceLen = 0;
+      continue;
+    }
     if (char === '`') {
       scan.inInlineCode = !scan.inInlineCode;
       continue;
