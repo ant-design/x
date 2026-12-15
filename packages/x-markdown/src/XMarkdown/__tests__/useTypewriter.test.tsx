@@ -233,6 +233,52 @@ describe('useTypewriter', () => {
       expect(outputs.some((o) => o === 'Run `a.b.c` now.' || o === 'Run `a.b.c` now.\n')).toBe(true);
     });
 
+    it('keeps leading spaces as configured delimiters outside fenced code', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      rerender({ input: ' a b', typewriter: config, active: true });
+      expect(drain(result)).toEqual(['', ' ', ' a ', ' a b']);
+    });
+
+    it('ignores space delimiters in code and resumes them after an indented closing fence', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const code = '~~~\n   a b\n  ~~~\n';
+      const input = `${code} c`;
+      rerender({ input, typewriter: config, active: true });
+      expect(drain(result)).toEqual(['', '~~~\n', '~~~\n   a b\n', code, `${code} `, input]);
+    });
+
+    it.each([
+      ['  ```js', '```'],
+      ['~~~ts', '   ~~~'],
+      [' ```', '  ````'],
+    ])('respects fence indentation across chunks (%s to %s)', (open, close) => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const code = `${open}\nuser.name\n${close}\n`;
+      const text = `${code}Done. Next`;
+      // Split both fence runs across updates to exercise the incremental scanner.
+      for (const input of [open.slice(0, -2), code.slice(0, -3), text]) {
+        rerender({ input, typewriter: config, active: true });
+        frame(result);
+      }
+      const outputs = drain(result);
+      expect(outputs).not.toContain(`${open}\nuser.`);
+      expect(outputs).toContain(`${code}Done.`);
+      expect(outputs[outputs.length - 1]).toBe(text);
+    });
+
+    it('does not close a fence on an over-indented run or a run followed by text', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const code = '~~~\n    ~~~\na.b\n~~~ example\nc.d\n  ~~~  \n';
+      rerender({ input: `${code}Done. Next`, typewriter: config, active: true });
+      const outputs = drain(result);
+      expect(outputs.some((output) => output.endsWith('a.') || output.endsWith('c.'))).toBe(false);
+      expect(outputs).toContain(`${code}Done.`);
+    });
+
     it('treats a newline as a boundary even inside code and even if not listed as a delimiter', () => {
       const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'] };
       const { result, rerender } = setup({ input: '', typewriter: config, active: true });
