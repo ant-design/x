@@ -233,6 +233,21 @@ describe('useTypewriter', () => {
       expect(outputs.some((o) => o === 'Run `a.b.c` now.' || o === 'Run `a.b.c` now.\n')).toBe(true);
     });
 
+    it.each(['``a.b``', 'Use ``a`b.c``', 'Run `a``b.c`', 'Try ```a.b```'])(
+      'only closes inline code on a matching backtick run across chunks: %s',
+      (code) => {
+        const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+        const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+        const text = `${code}. Next`;
+        // Split both the opening and closing runs between animation frames.
+        for (const input of [code.slice(0, code.indexOf('`') + 1), code.slice(0, -1), text]) {
+          rerender({ input, typewriter: config, active: true });
+          frame(result);
+        }
+        expect(drain(result)).toEqual(['', `${code}.`, text]);
+      },
+    );
+
     it('keeps leading spaces as configured delimiters outside fenced code', () => {
       const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
       const { result, rerender } = setup({ input: '', typewriter: config, active: true });
