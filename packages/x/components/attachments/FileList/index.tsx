@@ -66,7 +66,7 @@ export default function FileList(props: FileListProps) {
     return '';
   };
 
-  const getList = async (items: Attachment[]) => {
+  const getList = async (items: Attachment[], isActive: () => boolean) => {
     const fileCardMap: FileCardProps[] = [];
     for (let i = 0; i < items.length; i++) {
       const desc = getDescription(items[i]);
@@ -113,16 +113,27 @@ export default function FileList(props: FileListProps) {
         },
       });
     }
-    setList(fileCardMap);
+    if (isActive()) {
+      setList(fileCardMap);
+    }
   };
 
   React.useEffect(() => {
-    getList(items);
+    let active = true;
+    getList(items, () => active);
+    return () => {
+      active = false;
+    };
   }, [items]);
 
   const handleRemove = (item: FileCardProps) => {
-    const index = list.findIndex((i) => i.key === item.key);
-    onRemove(items[index]);
+    // The displayed cards can still reflect a previous items prop while a preview is pending.
+    if ('uid' in item && typeof item.uid === 'string') {
+      const attachment = items.find(({ uid }) => uid === item.uid);
+      if (attachment) {
+        onRemove(attachment);
+      }
+    }
   };
 
   const showExtension =
