@@ -1,7 +1,9 @@
 import { render } from '@testing-library/react';
 import React from 'react';
 import Conversations from '../../conversations';
+import en_US from '../en_US';
 import LocaleProvider, { ANT_MARK } from '../index';
+import tr_TR from '../tr_TR';
 import zh_CN from '../zh_CN';
 
 // ===================== test for LocaleProvider =====================
@@ -90,5 +92,29 @@ describe('Components', () => {
       </LocaleProvider>,
     );
     expect(getByText('新对话')).toBeTruthy();
+  });
+
+  it('should support Turkish locale tr_TR with full key parity', () => {
+    const onClick = jest.fn();
+    const { getByText } = render(
+      <LocaleProvider locale={tr_TR}>
+        <Conversations
+          items={[]}
+          creation={{
+            onClick,
+          }}
+        />
+      </LocaleProvider>,
+    );
+    expect(getByText('Yeni sohbet')).toBeTruthy();
+    expect(Object.keys(tr_TR).sort()).toEqual(Object.keys(en_US).sort());
+    Object.keys(en_US).forEach((section) => {
+      const enVal = en_US[section as keyof typeof en_US];
+      const trVal = tr_TR[section as keyof typeof tr_TR];
+      if (enVal && typeof enVal === 'object') {
+        expect(trVal && typeof trVal === 'object').toBe(true);
+        expect(Object.keys(trVal as object).sort()).toEqual(Object.keys(enVal as object).sort());
+      }
+    });
   });
 });
