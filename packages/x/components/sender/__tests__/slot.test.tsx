@@ -219,6 +219,14 @@ describe('Sender Slot Component', () => {
     fireEvent.click(customBtn);
     expect(customBtn.textContent).toBe('Custom Value Change');
   });
+  it('should display a numeric zero default value in an input slot', () => {
+    const ref = createRef<SenderRef>();
+    const slot: SlotConfigType = { type: 'input', key: 'count', props: { defaultValue: 0 } };
+    const { getByDisplayValue } = render(<Sender ref={ref} slotConfig={[slot]} />);
+
+    expect(ref.current?.getValue().value).toBe('0');
+    expect(getByDisplayValue('0')).toBeInTheDocument();
+  });
   it('should expose ref methods correctly', () => {
     const ref = createRef<SenderRef>();
     const slotConfig = [
