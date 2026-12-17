@@ -154,7 +154,8 @@ interface BoundaryScan {
   lineIndent: number;
   lineFenceChar: string;
   lineFenceLen: number;
-  inInlineCode: boolean;
+  inlineCodeLen: number;
+  backtickRun: number;
 }
 
 const initialScan = (): BoundaryScan => ({
@@ -167,7 +168,8 @@ const initialScan = (): BoundaryScan => ({
   lineIndent: 0,
   lineFenceChar: '',
   lineFenceLen: 0,
-  inInlineCode: false,
+  inlineCodeLen: 0,
+  backtickRun: 0,
 });
 
 /**
@@ -192,7 +194,8 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
       scan.atLineStart = true;
-      scan.inInlineCode = false;
+      scan.inlineCodeLen = 0;
+      scan.backtickRun = 0;
       // A line end is always a boundary, code included: revealing code line
       // by line is the natural typewriter rhythm, and a paragraph break is a
       // sentence boundary whatever `delimiters` says.
@@ -214,7 +217,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       scan.atLineStart = false;
       // One or two leading backticks were not a fence: they opened inline code.
       if (scan.lineFenceChar === '`' && scan.lineFenceLen < 3) {
-        scan.inInlineCode = scan.lineFenceLen % 2 === 1;
+        scan.inlineCodeLen = scan.lineFenceLen;
       }
     }
     if (scan.inFence) {
@@ -223,10 +226,19 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       continue;
     }
     if (char === '`') {
-      scan.inInlineCode = !scan.inInlineCode;
+      scan.backtickRun += 1;
       continue;
     }
-    if (!scan.inInlineCode && delimiters.has(char)) {
+    // A run can span chunks. Only a complete run of the opening length closes a code span.
+    if (scan.backtickRun > 0) {
+      if (scan.inlineCodeLen === 0) {
+        scan.inlineCodeLen = scan.backtickRun;
+      } else if (scan.backtickRun === scan.inlineCodeLen) {
+        scan.inlineCodeLen = 0;
+      }
+      scan.backtickRun = 0;
+    }
+    if (scan.inlineCodeLen === 0 && delimiters.has(char)) {
       scan.boundaries.push(i + 1);
     }
   }
