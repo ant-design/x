@@ -41,7 +41,7 @@
     "encoding": "^0.1.13",
     "father": "^4.6.10",
     "gh-pages": "^6.3.0",
-    "glob": "^13.0.0",
+    "glob": "^15.0.2",
     "husky": "^9.1.6",
     "lint-staged": "^16.3.1",
     "marked-emoji": "^2.0.1",
