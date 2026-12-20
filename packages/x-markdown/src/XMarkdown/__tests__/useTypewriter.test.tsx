@@ -359,6 +359,21 @@ describe('useTypewriter', () => {
     expect(outputs[outputs.length - 1]).toBe('A. B. done. And a longer tail after it');
   });
 
+  it.each(['replacement', 'restart'])('clears the previous pause on %s', (change) => {
+    const typewriter = { pauseMs: 200, delimiters: ['.'] };
+    const { result, rerender } = setup({ input: 'A', typewriter, active: true });
+    rerender({ input: 'A.B', typewriter, active: true });
+    expect(frame(result)).toBe('A.');
+    expect(frame(result)).toBe('A.');
+
+    if (change === 'restart') {
+      rerender({ input: 'A.B', typewriter, active: false });
+    }
+    rerender({ input: 'X', typewriter, active: true });
+    rerender({ input: 'XY', typewriter, active: true });
+    expect(frame(result)).toBe('XY');
+  });
+
   it('pauses after a delimiter in char mode when pauseMs is set', () => {
     const config: TypewriterOption = { pauseMs: 200, delimiters: ['.'] };
     const { result, rerender } = setup({ input: '', typewriter: config, active: true });

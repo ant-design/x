@@ -413,6 +413,7 @@ const useTypewriter = (
       wasEnabledRef.current = true;
       scanRef.current = initialScan();
       cursorRef.current = input.length;
+      pauseUntilRef.current = 0;
       commit(input.length);
       lastChunkAtRef.current = null;
       chunkIntervalRef.current = DEFAULT_CHUNK_INTERVAL_MS;
@@ -424,6 +425,7 @@ const useTypewriter = (
       stop();
       scanRef.current = initialScan();
       cursorRef.current = input.length;
+      pauseUntilRef.current = 0;
       commit(input.length);
       lastChunkAtRef.current = null;
       chunkIntervalRef.current = DEFAULT_CHUNK_INTERVAL_MS;
