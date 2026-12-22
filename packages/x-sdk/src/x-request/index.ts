@@ -365,7 +365,8 @@ export class XRequestClass<
     this._isRequesting = true;
   }
 
-  private finishRequest() {
+  private finishRequest(requestSignal?: AbortSignal) {
+    if (requestSignal && requestSignal !== this.abortController.signal) return;
     this._isRequesting = false;
   }
 
@@ -464,13 +465,11 @@ export class XRequestClass<
     if ((chunk as JSONOutPut)?.success === false) {
       const error = new Error((chunk as JSONOutPut).message || 'System error');
       error.name = (chunk as JSONOutPut).name || 'SystemError';
-      if (requestSignal === this.abortController.signal) {
-        this.finishRequest();
-      }
+      this.finishRequest(requestSignal);
       callbacks?.onError?.(error, chunk, response.headers);
     } else {
       callbacks?.onUpdate?.(chunk, response.headers);
-      this.finishRequest();
+      this.finishRequest(requestSignal);
       // keep type consistency with stream mode
       callbacks?.onSuccess?.([chunk], response.headers);
     }

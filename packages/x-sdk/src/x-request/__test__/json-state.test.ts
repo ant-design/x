@@ -14,7 +14,42 @@ function jsonResponse(body: unknown) {
   });
 }
 
-describe('XRequest JSON failure state', () => {
+describe('XRequest JSON state', () => {
+  it.each(['before the first response', 'inside onUpdate'])(
+    'keeps a newer request started %s active after an older success',
+    async (when) => {
+      let resolveNewer!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolveNewer = resolve;
+      });
+      const fetch = jest
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ id: 1 }))
+        .mockReturnValueOnce(pending);
+      const onSuccess = jest.fn();
+      const onUpdate = jest.fn().mockImplementationOnce(() => {
+        if (when === 'inside onUpdate') request.run();
+      });
+      const request = XRequest(baseURL, {
+        manual: true,
+        fetch,
+        callbacks: { onUpdate, onSuccess, onError: jest.fn() },
+      });
+
+      request.run();
+      const first = request.asyncHandler;
+      if (when === 'before the first response') request.run();
+      await first;
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(request.isRequesting).toBe(true);
+
+      resolveNewer(jsonResponse({ id: 2 }));
+      await request.asyncHandler;
+      expect(request.isRequesting).toBe(false);
+      expect(onSuccess).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([true, false])('finishes a business failure with callbacks=%s', async (withCallbacks) => {
     const callbackStates: boolean[] = [];
     const onError = jest.fn(() => {
