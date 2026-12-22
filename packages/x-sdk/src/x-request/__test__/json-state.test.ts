@@ -79,6 +79,50 @@ describe('XRequest JSON state', () => {
     expect(request.isRequesting).toBe(false);
   });
 
+  it('keeps timeout ownership across overlapping manual requests', async () => {
+    jest.useFakeTimers();
+    try {
+      let resolveSecond!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => {
+        resolveSecond = resolve;
+      });
+      const onError = jest.fn();
+      const onSuccess = jest.fn();
+      const request = XRequest(baseURL, {
+        manual: true,
+        timeout: 100,
+        fetch: jest
+          .fn()
+          .mockResolvedValueOnce(jsonResponse({ id: 1 }))
+          .mockReturnValueOnce(pending)
+          .mockResolvedValueOnce(jsonResponse({ id: 3 })),
+        callbacks: { onError, onSuccess },
+      });
+
+      request.run();
+      const first = request.asyncHandler;
+      jest.advanceTimersByTime(50);
+      request.run();
+      const second = request.asyncHandler;
+      await first;
+      jest.advanceTimersByTime(50);
+      expect(onError).not.toHaveBeenCalled();
+      expect(request.isRequesting).toBe(true);
+
+      jest.advanceTimersByTime(50);
+      expect(onError).toHaveBeenCalledWith(new Error('TimeoutError'));
+      expect(request.isTimeout).toBe(true);
+      request.run();
+      await request.asyncHandler;
+      expect(request.isTimeout).toBe(false);
+      resolveSecond(jsonResponse({ id: 2 }));
+      await second;
+      expect(onSuccess.mock.calls.map(([chunks]) => chunks)).toEqual([[{ id: 1 }], [{ id: 3 }]]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each([true, false])('finishes a business failure with callbacks=%s', async (withCallbacks) => {
     const callbackStates: boolean[] = [];
     const onError = jest.fn(() => {

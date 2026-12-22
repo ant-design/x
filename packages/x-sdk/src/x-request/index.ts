@@ -164,7 +164,7 @@ export class XRequestClass<
 > extends AbstractXRequestClass<Input, Output, ChatMessage> {
   private _asyncHandler!: Promise<any>;
 
-  private timeoutHandler!: number;
+  private timeoutHandler?: number;
   private _isTimeout = false;
   private streamTimeoutHandler!: number;
   private _isStreamTimeout = false;
@@ -267,13 +267,19 @@ export class XRequestClass<
       signal,
       middlewares,
     };
+    this.isTimeout = false;
+    let timedOut = false;
+    let timeoutId: number | undefined;
     if (timeout && timeout > 0) {
-      this.timeoutHandler = window.setTimeout(() => {
+      timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        if (signal !== this.abortController.signal) return;
         this.isTimeout = true;
-        this.finishRequest();
+        this.finishRequest(signal);
         callbacks?.onError?.(new Error('TimeoutError'));
       }, timeout);
     }
+    this.timeoutHandler = timeoutId;
     this.startRequest();
     // save and export a async handler to wait for the request to be finished
     // though it is not necessary, but it is useful for some scenarios
@@ -282,9 +288,8 @@ export class XRequestClass<
       ...requestInit,
     })
       .then(async (response) => {
-        clearTimeout(this.timeoutHandler);
-
-        if (this.isTimeout) return;
+        clearTimeout(timeoutId);
+        if (timedOut) return;
 
         if (transformStream) {
           let transformer = transformStream as XStreamOptions<Output>['transformStream'];
@@ -325,7 +330,8 @@ export class XRequestClass<
         }
       })
       .catch((error) => {
-        clearTimeout(this.timeoutHandler);
+        clearTimeout(timeoutId);
+        if (timedOut) return;
         this.finishRequest(signal);
         // abort() throw a DOMException, so we need to check it
         const err =
