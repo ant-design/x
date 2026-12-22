@@ -326,7 +326,7 @@ export class XRequestClass<
       })
       .catch((error) => {
         clearTimeout(this.timeoutHandler);
-        this.finishRequest();
+        this.finishRequest(signal);
         // abort() throw a DOMException, so we need to check it
         const err =
           error instanceof Error || error instanceof DOMException

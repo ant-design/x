@@ -41,14 +41,43 @@ describe('XRequest JSON state', () => {
       if (when === 'before the first response') request.run();
       await first;
       expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess.mock.calls[0][0]).toEqual([{ id: 1 }]);
       expect(request.isRequesting).toBe(true);
 
       resolveNewer(jsonResponse({ id: 2 }));
       await request.asyncHandler;
       expect(request.isRequesting).toBe(false);
       expect(onSuccess).toHaveBeenCalledTimes(2);
+      expect(onSuccess.mock.calls[1][0]).toEqual([{ id: 2 }]);
     },
   );
+
+  it('keeps the newer request active when an older JSON body fails to parse', async () => {
+    const invalid = new Response('{', { headers: { 'Content-Type': 'application/json' } });
+    let resolveNewer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      resolveNewer = resolve;
+    });
+    const onError = jest.fn();
+    const onSuccess = jest.fn();
+    const request = XRequest(baseURL, {
+      manual: true,
+      fetch: jest.fn().mockResolvedValueOnce(invalid).mockReturnValueOnce(pending),
+      callbacks: { onError, onSuccess },
+    });
+
+    request.run();
+    const first = request.asyncHandler;
+    request.run();
+    await first;
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(request.isRequesting).toBe(true);
+
+    resolveNewer(jsonResponse({ id: 2 }));
+    await request.asyncHandler;
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(request.isRequesting).toBe(false);
+  });
 
   it.each([true, false])('finishes a business failure with callbacks=%s', async (withCallbacks) => {
     const callbackStates: boolean[] = [];
