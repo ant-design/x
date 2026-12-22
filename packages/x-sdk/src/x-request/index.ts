@@ -269,6 +269,7 @@ export class XRequestClass<
     };
     this.isTimeout = false;
     let timedOut = false;
+    let timeoutRetryInterval: number | void;
     let timeoutId: number | undefined;
     if (timeout && timeout > 0) {
       timeoutId = window.setTimeout(() => {
@@ -276,7 +277,7 @@ export class XRequestClass<
         if (signal !== this.abortController.signal) return;
         this.isTimeout = true;
         this.finishRequest(signal);
-        callbacks?.onError?.(new Error('TimeoutError'));
+        timeoutRetryInterval = callbacks?.onError?.(new Error('TimeoutError'));
       }, timeout);
     }
     this.timeoutHandler = timeoutId;
@@ -331,7 +332,6 @@ export class XRequestClass<
       })
       .catch((error) => {
         clearTimeout(timeoutId);
-        if (timedOut) return;
         this.finishRequest(signal);
         // abort() throw a DOMException, so we need to check it
         const err =
@@ -339,7 +339,10 @@ export class XRequestClass<
             ? error
             : new Error('Unknown error!');
         // get retry interval from return of onError or options
-        const returnOfOnError = callbacks?.onError?.(err);
+        // A late rejection can still trigger a retry, but the timeout already
+        // delivered this attempt's error callback.
+        const returnOfOnError = timedOut ? timeoutRetryInterval : callbacks?.onError?.(err);
+        if (signal !== this.abortController.signal || signal.aborted) return;
         // ignore abort error
         if (err.name !== 'AbortError') {
           const retryInterval =

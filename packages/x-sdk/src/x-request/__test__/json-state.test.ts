@@ -60,16 +60,26 @@ describe('XRequest JSON state', () => {
     });
     const onError = jest.fn();
     const onSuccess = jest.fn();
+    const fetch = jest.fn().mockResolvedValueOnce(invalid).mockReturnValue(pending);
     const request = XRequest(baseURL, {
       manual: true,
-      fetch: jest.fn().mockResolvedValueOnce(invalid).mockReturnValueOnce(pending),
+      fetch,
+      retryInterval: 50,
+      retryTimes: 1,
       callbacks: { onError, onSuccess },
     });
 
-    request.run();
-    const first = request.asyncHandler;
-    request.run();
-    await first;
+    jest.useFakeTimers();
+    try {
+      request.run();
+      const first = request.asyncHandler;
+      request.run();
+      await first;
+      await jest.advanceTimersByTimeAsync(50);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
     expect(onError).toHaveBeenCalledTimes(1);
     expect(request.isRequesting).toBe(true);
 
@@ -77,6 +87,40 @@ describe('XRequest JSON state', () => {
     await request.asyncHandler;
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(request.isRequesting).toBe(false);
+  });
+
+  it('retries a late fetch failure once without reporting the timeout twice', async () => {
+    jest.useFakeTimers();
+    try {
+      let fail!: (reason: Error) => void;
+      const pending = new Promise<Response>((_, reject) => {
+        fail = reject;
+      });
+      const fetch = jest
+        .fn()
+        .mockReturnValueOnce(pending)
+        .mockRejectedValue(new Error('retry failed'));
+      const onError = jest.fn();
+      const request = XRequest(baseURL, {
+        timeout: 100,
+        retryInterval: 50,
+        retryTimes: 1,
+        fetch,
+        callbacks: { onError, onSuccess: jest.fn() },
+      });
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(onError).toHaveBeenCalledWith(new Error('TimeoutError'));
+      fail(new Error('late failure'));
+      await request.asyncHandler;
+      expect(onError).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(100);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onError).toHaveBeenLastCalledWith(new Error('retry failed'));
+      expect(request.isRequesting).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps timeout ownership across overlapping manual requests', async () => {
