@@ -95,6 +95,28 @@ describe('XStream', () => {
     expect(result).toEqual(['custom-part1', 'custom-part2']);
   });
 
+  it('preserves zero and false from a custom transform', async () => {
+    const readableStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('[0,false,1,true]'));
+        controller.close();
+      },
+    });
+    const transformStream = new TransformStream<string, number | boolean>({
+      transform(chunk, controller) {
+        for (const value of JSON.parse(chunk)) {
+          controller.enqueue(value);
+        }
+      },
+    });
+
+    const result = [];
+    for await (const value of XStream({ readableStream, transformStream })) {
+      result.push(value);
+    }
+    expect(result).toEqual([0, false, 1, true]);
+  });
+
   it('throws an error when readableStream is not an instance of ReadableStream', async () => {
     await expect(
       (async () => {
