@@ -1694,17 +1694,30 @@ describe('Renderer', () => {
   });
 
   describe('SSR / no DOM safety', () => {
-    it('returns null from processHtml when DOMPurify.sanitize is unavailable', () => {
+    it('sanitizes and renders content from processHtml when DOMPurify.sanitize is unavailable', () => {
       const renderer = new Renderer({ components: { 'custom-tag': MockComponent } });
       const originalSanitize = DOMPurify.sanitize;
+      const createElementSpy = jest.spyOn(React, 'createElement');
       // Simulate a server environment without a DOM, where DOMPurify's default
       // export has no `sanitize` method.
       (DOMPurify as any).sanitize = undefined;
       try {
-        expect(renderer.processHtml('<custom-tag>content</custom-tag>')).toBeNull();
-        // render() delegates to processHtml and must not throw either.
-        expect(renderer.render('<p>hello</p>')).toBeNull();
+        const node = renderer.processHtml(
+          '<custom-tag data-id="1">content</custom-tag><iframe src="https://example.com"></iframe>',
+        );
+        expect(node).not.toBeNull();
+        expect(createElementSpy).toHaveBeenCalledWith(
+          MockComponent,
+          expect.objectContaining({
+            'data-id': '1',
+            streamStatus: 'done',
+          }),
+        );
+        const iframeCalls = createElementSpy.mock.calls.filter((call) => call[0] === 'iframe');
+        expect(iframeCalls).toHaveLength(0);
+        expect(renderer.render('<p>hello</p>')).not.toBeNull();
       } finally {
+        createElementSpy.mockRestore();
         (DOMPurify as any).sanitize = originalSanitize;
       }
     });

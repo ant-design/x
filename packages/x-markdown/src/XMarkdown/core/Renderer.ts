@@ -6,6 +6,7 @@ import React, { ReactNode } from 'react';
 import AnimationText from '../AnimationText';
 import type { ComponentProps, StreamingOption, XMarkdownProps } from '../interface';
 import { detectUnclosedComponentTags, getTagInstanceId } from './detectUnclosedComponentTags';
+import { sanitizeHtmlToDomForSSR } from './ssrSanitize';
 
 interface RendererOptions {
   components?: XMarkdownProps['components'];
@@ -266,27 +267,26 @@ class Renderer {
   }
 
   public processHtml(htmlString: string): React.ReactNode {
-    // SSR / no DOM: DOMPurify needs a DOM to sanitize, so its default export has no
-    // `sanitize` method when there is no `window` (e.g. server pre-render). Skip rendering
-    // here and let the client hydrate, matching the pre-streaming-refactor server behavior.
-    if (typeof DOMPurify.sanitize !== 'function') {
-      return null;
-    }
-
     const unclosedTags = this.detectUnclosedTags(htmlString);
     const cidRef = { current: 0, tagIndexes: {} };
+    const purifyConfig = this.configureDOMPurify();
+    const replace = this.createReplaceElement(unclosedTags, cidRef);
+
+    // SSR / no DOM: DOMPurify requires a browser DOM, so fall back to pure-JS
+    // AST allowlist sanitization over html-react-parser's DOM nodes.
+    if (typeof DOMPurify.sanitize !== 'function') {
+      const cleanNodes = sanitizeHtmlToDomForSSR(htmlString, purifyConfig);
+      return domToReact(cleanNodes, { replace });
+    }
 
     // Get a DOMPurify instance that works correctly in environments where
     // Node.prototype getters are broken for template content elements.
     const purify = createPatchedDOMPurify();
 
     // Use DOMPurify to clean HTML while preserving custom components and target attributes
-    const purifyConfig = this.configureDOMPurify();
     const cleanHtml = purify.sanitize(htmlString, purifyConfig);
 
-    return parseHtml(cleanHtml, {
-      replace: this.createReplaceElement(unclosedTags, cidRef),
-    });
+    return parseHtml(cleanHtml, { replace });
   }
 
   public render(html: string): ReactNode | null {

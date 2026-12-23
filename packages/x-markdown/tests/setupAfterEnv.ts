@@ -6,9 +6,11 @@ import jsdom from 'jsdom';
 import format, { plugins } from 'pretty-format';
 
 // Mock `scrollTo` since jsdom do not support it
-spyElementPrototypes(HTMLElement, {
-  scrollTo: jest.fn(),
-});
+if (typeof HTMLElement !== 'undefined') {
+  spyElementPrototypes(HTMLElement, {
+    scrollTo: jest.fn(),
+  });
+}
 
 function cleanup(node: HTMLElement) {
   const childList = Array.from(node.childNodes);

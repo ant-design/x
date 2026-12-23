@@ -1,0 +1,126 @@
+/**
+ * @jest-environment node
+ */
+import DOMPurify from 'dompurify';
+import React from 'react';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
+import Latex from '../../plugins/Latex';
+import XMarkdown from '../index';
+import type { ComponentProps } from '../interface';
+
+describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
+  it('runs without window/document and DOMPurify.sanitize is absent', () => {
+    expect(typeof window).toBe('undefined');
+    expect(typeof document).toBe('undefined');
+    expect(typeof DOMPurify.sanitize).toBe('undefined');
+  });
+
+  it('renders standard Markdown and GFM syntax on the server', () => {
+    const md = [
+      '# Title',
+      '',
+      'Hello **world**, *italic*, ~~strike~~, **重点：**中文强调与 `inline` 代码。',
+      '',
+      '- [x] done',
+      '- [ ] todo',
+      '',
+      '| col1 | col2 |',
+      '| ---- | ---- |',
+      '| a    | b    |',
+      '',
+      '[Ant Design X](https://x.ant.design)',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<XMarkdown content={md} openLinksInNewTab />);
+    expect(html).toContain('<h1>Title</h1>');
+    expect(html).toContain('<strong>world</strong>');
+    expect(html).toContain('<strong>重点：</strong>');
+    expect(html).toContain('<del>strike</del>');
+    expect(html).toContain('<table>');
+    expect(html).toContain('target="_blank"');
+  });
+
+  it('renders custom components, code blocks, Latex, and streaming presets without touching DOM globals', () => {
+    const CustomCard: React.FC<ComponentProps> = ({ children, streamStatus, ...rest }) => (
+      <section data-status={streamStatus} data-id={(rest as Record<string, string>)['data-id']}>
+        {children}
+      </section>
+    );
+    const CustomCode: React.FC<ComponentProps> = ({ block, lang, streamStatus, children }) => {
+      if (!block) return <code>{children}</code>;
+      return (
+        <pre data-lang={lang} data-status={streamStatus}>
+          {children}
+        </pre>
+      );
+    };
+
+    const md = [
+      '# Section 1',
+      '',
+      'Formula: $c = \\sqrt{a^2 + b^2}$',
+      '',
+      '<custom-card data-id="42">card body</custom-card>',
+      '',
+      '# Section 2',
+      '',
+      '```ts',
+      'const x: number = 1;',
+      '```',
+    ].join('\n');
+
+    const html = renderToString(
+      <XMarkdown
+        content={md}
+        paragraphTag="div"
+        config={{ extensions: Latex() }}
+        components={{ 'custom-card': CustomCard, code: CustomCode }}
+        streaming={{
+          hasNextChunk: true,
+          incremental: true,
+          typewriter: true,
+          enableAnimation: true,
+          animationConfig: { engine: 'highlight' },
+          tail: true,
+        }}
+        debug
+      />,
+    );
+
+    expect(html).toContain('katex');
+    expect(html).toContain('<svg');
+    expect(html).toContain('viewBox=');
+    expect(html).toContain('data-id="42"');
+    expect(html).toContain('data-lang="ts"');
+    expect(html).toContain('const x: number = 1;');
+  });
+
+  it('filters disallowed elements, event attributes, and non-allowlisted URI schemes in Node SSR', () => {
+    const input = [
+      'Safe text',
+      '<style>.hidden { opacity: 0; }</style>',
+      '<iframe src="https://example.com/frame"></iframe>',
+      '<img src="https://example.com/a.png" onload="noop" />',
+      '<img src="data:image/png;base64,AAAA" />',
+      '<img src="data:text/plain,blocked" />',
+      '<a href="customscheme:blocked">link1</a>',
+      '<a href="https://x.ant.design">link2</a>',
+      '<svg><foreignObject><div>dropped</div></foreignObject><path d="M0 0" /></svg>',
+      '<span style="color: red; background: legacyFn(1)">styled</span>',
+    ].join('\n');
+
+    const html = renderToStaticMarkup(<XMarkdown content={input} />);
+    expect(html).toContain('Safe text');
+    expect(html).not.toContain('<style');
+    expect(html).not.toContain('opacity: 0');
+    expect(html).not.toContain('<iframe');
+    expect(html).not.toContain('onload');
+    expect(html).toContain('data:image/png;base64,AAAA');
+    expect(html).not.toContain('data:text/plain');
+    expect(html).not.toContain('customscheme:');
+    expect(html).toContain('href="https://x.ant.design"');
+    expect(html).not.toContain('foreignObject');
+    expect(html).not.toContain('dropped');
+    expect(html).not.toContain('legacyFn');
+  });
+});
