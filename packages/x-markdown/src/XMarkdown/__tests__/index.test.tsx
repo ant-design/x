@@ -96,6 +96,11 @@ const testCases = [
     html: '<p><del>del</del></p>\n',
   },
   {
+    title: 'Not render del when the closing tilde is not right-flanking',
+    markdown: '~123 foo bar (~123)',
+    html: '<p>~123 foo bar (~123)</p>\n',
+  },
+  {
     title: 'Render table',
     markdown: `| Month    | Savings |
   | -------- | ------- |
@@ -536,6 +541,32 @@ describe('XMarkdown', () => {
         />,
       );
       expect(container).toMatchSnapshot();
+    });
+
+    it('fades text inside custom components with animateInsideComponents', () => {
+      const { container } = render(
+        <XMarkdown
+          content="This is Text."
+          components={{ p: CustomParagraph }}
+          streaming={{ enableAnimation: true, animateInsideComponents: true }}
+        />,
+      );
+      const faded = container.querySelector('[style*="x-markdown-fade-in"]');
+      expect(faded).toHaveTextContent('This is Text.');
+    });
+
+    it('keeps code component children as a string with animateInsideComponents', () => {
+      const Code = jest.fn((props: ComponentProps) => <code>{props.children}</code>);
+      render(
+        <XMarkdown
+          content={'```js\nconst a = 1;\n```'}
+          components={{ code: Code }}
+          streaming={{ enableAnimation: true, animateInsideComponents: true }}
+        />,
+      );
+      const { children } = Code.mock.calls[0][0];
+      expect(typeof children).toBe('string');
+      expect(children).toBe('const a = 1;\n');
     });
   });
 });

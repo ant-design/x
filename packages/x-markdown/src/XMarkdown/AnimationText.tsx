@@ -9,13 +9,10 @@ export interface AnimationTextProps {
 const DEFAULT_DELIMITERS = ['。', '！', '？', '.', '!', '?', '\n'];
 const DEFAULT_MAX_SENTENCE_CHARS = 120;
 
-const endsWithDelimiter = (chunk: string, delimiters: string[]): boolean =>
-  chunk.length > 0 && delimiters.includes(chunk[chunk.length - 1]);
-
 /**
  * Append `newText` sentence-wise: text that continues the current (unfinished)
  * sentence is merged into its chunk so it does not fade in separately, and a
- * new chunk starts only after a delimiter. Text that is already on screen is
+ * new chunk starts after a delimiter or at the limit. Text already shown is
  * never moved to another chunk, so nothing that has faded in fades in again.
  */
 const appendBySentence = (
@@ -25,32 +22,31 @@ const appendBySentence = (
   maxChars: number,
 ): string[] => {
   const next = chunks.slice();
-  let rest = newText;
   const last = next[next.length - 1];
-  // Keep merging into the open sentence unless it is already at the cap.
-  if (next.length > 0 && !endsWithDelimiter(last, delimiters) && last.length < maxChars) {
-    let cut = -1;
-    for (let i = 0; i < rest.length; i++) {
-      if (delimiters.includes(rest[i])) {
-        cut = i + 1;
-        break;
-      }
-    }
-    if (cut === -1) {
-      next[next.length - 1] += rest;
-      return next;
-    }
-    next[next.length - 1] += rest.slice(0, cut);
-    rest = rest.slice(cut);
-  }
-  let start = 0;
-  for (let i = 0; i < rest.length; i++) {
-    if (delimiters.includes(rest[i])) {
-      next.push(rest.slice(start, i + 1));
-      start = i + 1;
+  let sentence = '';
+  let length = 0;
+
+  // Only the last span can still grow. Keep its index so it won't fade in again.
+  if (last) {
+    const chars = Array.from(last);
+    if (chars.length < maxChars && !delimiters.includes(chars[chars.length - 1])) {
+      sentence = last;
+      length = chars.length;
+      next.pop();
     }
   }
-  if (start < rest.length) next.push(rest.slice(start));
+
+  // Count code points so a boundary never splits a surrogate pair.
+  for (const char of newText) {
+    sentence += char;
+    length += 1;
+    if (delimiters.includes(char) || (maxChars > 0 && length >= maxChars)) {
+      next.push(sentence);
+      sentence = '';
+      length = 0;
+    }
+  }
+  if (sentence) next.push(sentence);
   return next;
 };
 
@@ -71,15 +67,14 @@ const AnimationText = React.memo<AnimationTextProps>((props) => {
 
   if (text === prevText) {
     chunks = chunksRef.current;
-  } else if (!(prevText && text.startsWith(prevText))) {
-    chunks = [text];
   } else {
-    // text !== prevText and text starts with prevText, so newText is non-empty.
-    const newText = text.slice(prevText.length);
+    const isAppend = prevText && text.startsWith(prevText);
+    const previous = isAppend ? chunksRef.current : [];
+    const newText = isAppend ? text.slice(prevText.length) : text;
     chunks =
-      splitBy === 'sentence'
-        ? appendBySentence(chunksRef.current, newText, delimiters, maxSentenceChars)
-        : [...chunksRef.current, newText];
+      splitBy === 'sentence' && newText
+        ? appendBySentence(previous, newText, delimiters, maxSentenceChars)
+        : [...previous, newText];
   }
 
   useEffect(() => {

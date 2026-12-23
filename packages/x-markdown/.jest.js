@@ -12,6 +12,7 @@ const compileModules = [
   'd3',
   'd3-',
   'marked',
+  'marked-cjk-friendly',
 ];
 
 const resolve = (p) => require.resolve(`@ant-design/tools/lib/jest/${p}`);

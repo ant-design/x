@@ -1,7 +1,7 @@
 import { SettingOutlined } from '@ant-design/icons';
 import { Bubble } from '@ant-design/x';
-import XMarkdown from '@ant-design/x-markdown';
-import { Button, Flex, Input, Popover, Space, Switch, Typography, theme } from 'antd';
+import XMarkdown, { type ComponentProps } from '@ant-design/x-markdown';
+import { Button, Flex, Input, Popover, Segmented, Space, Switch, Typography, theme } from 'antd';
 import React from 'react';
 import '@ant-design/x-markdown/themes/light.css';
 import '@ant-design/x-markdown/themes/dark.css';
@@ -40,6 +40,15 @@ Based on the RICH interaction paradigm:
 
 const { Text } = Typography;
 
+// A custom component: with the `dom` engine its text only fades in when
+// `animateInsideComponents` is on.
+const Strong: React.FC<ComponentProps> = ({ children }) => {
+  const { token } = theme.useToken();
+  return <strong style={{ color: token.colorPrimary }}>{children}</strong>;
+};
+
+const components = { strong: Strong };
+
 interface ToggleItemProps {
   label: string;
   checked: boolean;
@@ -75,6 +84,8 @@ const InputItem: React.FC<InputItemProps> = ({ label, value, onChange, disabled 
 
 const App = () => {
   const [enableAnimation, setEnableAnimation] = React.useState(true);
+  const [engine, setEngine] = React.useState<'dom' | 'highlight'>('highlight');
+  const [animateInsideComponents, setAnimateInsideComponents] = React.useState(true);
   const [enableTail, setEnableTail] = React.useState(false);
   const [tailContent, setTailContent] = React.useState('▋');
   const [enableDebug, setEnableDebug] = React.useState(false);
@@ -118,6 +129,25 @@ const App = () => {
   const configContent = (
     <Flex vertical gap={10}>
       <ToggleItem label="Animation" checked={enableAnimation} onChange={setEnableAnimation} />
+      <Flex align="center" justify="space-between" gap={16} style={{ minWidth: 180 }}>
+        <Text style={{ fontSize: 12, margin: 0, whiteSpace: 'nowrap' }}>Engine</Text>
+        <Segmented<'dom' | 'highlight'>
+          size="small"
+          value={engine}
+          onChange={setEngine}
+          options={['dom', 'highlight']}
+          disabled={!enableAnimation}
+        />
+      </Flex>
+      <Flex align="center" justify="space-between" gap={16} style={{ minWidth: 180 }}>
+        <Text style={{ fontSize: 12, margin: 0, whiteSpace: 'nowrap' }}>Inside Components</Text>
+        <Switch
+          size="small"
+          checked={animateInsideComponents}
+          onChange={setAnimateInsideComponents}
+          disabled={!enableAnimation || engine !== 'dom'}
+        />
+      </Flex>
       <ToggleItem label="Tail" checked={enableTail} onChange={setEnableTail} />
       <InputItem
         label="Tail Content"
@@ -169,11 +199,13 @@ const App = () => {
           contentRender={(content) => (
             <XMarkdown
               debug={enableDebug}
+              components={components}
               streaming={{
                 enableAnimation,
+                animateInsideComponents,
                 tail: enableTail ? { content: tailContent || '▋' } : false,
                 hasNextChunk,
-                animationConfig: { fadeDuration: 400 },
+                animationConfig: { fadeDuration: 400, engine },
               }}
             >
               {content}

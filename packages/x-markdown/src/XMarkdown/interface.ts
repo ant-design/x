@@ -34,6 +34,12 @@ export interface AnimationConfig {
    * @default 120
    */
   maxSentenceChars?: number;
+  /**
+   * @description 淡入的实现方式。`dom` 把文本包进 `<span>` 做 CSS 动画；`highlight` 用 CSS Custom Highlight API 给新到的文字做颜色渐变，不改动 DOM，Markdown 结构变化（如 `**加` 变成加粗、段落变成列表）时已显示的文字不会重新淡入。`highlight` 需要 Chrome / Edge 111+、Safari 17.2+、Firefox 140+，不满足时自动退回 `dom`；只淡入 `hasNextChunk` 为 `true` 期间到达的文字，`easing`、`splitBy`、`delimiters`、`maxSentenceChars` 只对 `dom` 生效；系统开启「减少动态效果」时不淡入
+   * @description How the fade-in is implemented. `dom` wraps text in `<span>`s with a CSS animation; `highlight` fades newly arrived text in through the CSS Custom Highlight API without touching the DOM, so text already on screen does not fade in again when the markdown structure changes (`**bo` becoming bold, a paragraph becoming a list). `highlight` needs Chrome / Edge 111+, Safari 17.2+ or Firefox 140+ and falls back to `dom` otherwise; it fades only text arriving while `hasNextChunk` is `true`, `easing`, `splitBy`, `delimiters` and `maxSentenceChars` apply to `dom` only, and nothing fades when the user prefers reduced motion
+   * @default 'dom'
+   */
+  engine?: 'dom' | 'highlight';
 }
 
 export interface TypewriterConfig {
@@ -155,6 +161,12 @@ interface StreamingOption {
    * @default false
    */
   typewriter?: boolean | TypewriterConfig;
+  /**
+   * @description 开启 `enableAnimation` 且使用 `dom` 淡入时，自定义组件（`components`）内部的文字是否也淡入。开启后组件收到的 `children` 会从字符串变为元素；`code` 组件内的文字始终保持字符串，不受影响。`highlight` 淡入不包 DOM，组件内文字本来就会淡入，无需此开关
+   * @description With `enableAnimation` and the `dom` fade, whether text inside custom `components` fades in too. When on, those components receive element `children` instead of strings; text inside a `code` component always stays a string. The `highlight` fade does not wrap DOM and already covers text inside components, so it does not need this option
+   * @default false
+   */
+  animateInsideComponents?: boolean;
 }
 
 type StreamStatus = 'loading' | 'done';
@@ -290,6 +302,12 @@ interface XMarkdownProps {
    * @default false
    */
   escapeRawHtml?: boolean;
+  /**
+   * @description 是否让强调、加粗、删除线在中日韩文字旁正常生效。CommonMark 下 `**重点：**请注意` 这类以标点结尾且紧跟中文的写法不会加粗，开启后按标点处理中日韩字符；纯英文内容的解析不变
+   * @description Whether emphasis, strong and strikethrough work next to CJK text. Under CommonMark, `**重点：**请注意` (punctuation before the closing `**`, CJK right after it) is not bold; when enabled, CJK characters count as punctuation for that check. ASCII-only content is parsed exactly as before
+   * @default true
+   */
+  cjkFriendly?: boolean;
   /*
    * @description 是否启用调试模式，显示性能监控浮层，包含 FPS、内存占用、渲染时间等关键指标
    * @description Whether to enable debug mode, displaying performance monitoring overlay with FPS, memory usage, render time and other key metrics
@@ -312,6 +330,6 @@ export type {
   TailConfig,
   Token,
   Tokens,
+  TypewriterConfig as TypewriterOption,
   XMarkdownProps,
 };
-export type { TypewriterConfig as TypewriterOption };

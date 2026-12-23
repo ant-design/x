@@ -139,11 +139,13 @@
 }
 
 .x-markdown-dark blockquote {
-  border-left: 4px solid var(--border-color);
+  border-inline-start: 4px solid var(--border-color);
   padding: 4px 12px;
   margin: 16px 0;
   background-color: var(--cite-bg);
-  border-radius: 0 var(--border-radius-middle) var(--border-radius-middle) 0;
+  border-radius: 0;
+  border-start-end-radius: var(--border-radius-middle);
+  border-end-end-radius: var(--border-radius-middle);
   transition: background-color 0.2s ease;
 }
 
@@ -190,7 +192,7 @@
 
 .x-markdown-dark a::after {
   content: "↗";
-  margin-left: 4px;
+  margin-inline-start: 4px;
   vertical-align: super;
   opacity: 0.7;
 }

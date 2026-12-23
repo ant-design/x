@@ -121,13 +121,14 @@ exports[`renders components/actions/demo/preset.tsx correctly 1`] = `
       class="ant-pagination css-var-_R_0_ ant-pagination-simple"
     >
       <li
-        aria-disabled="true"
         class="ant-pagination-prev ant-pagination-disabled"
-        title="Previous Page"
       >
         <button
+          aria-disabled="true"
+          aria-label="Previous Page"
           class="ant-pagination-item-link"
           disabled=""
+          role="button"
           tabindex="-1"
           type="button"
         >
@@ -170,12 +171,12 @@ exports[`renders components/actions/demo/preset.tsx correctly 1`] = `
         5
       </li>
       <li
-        aria-disabled="false"
         class="ant-pagination-next"
-        title="Next Page"
       >
         <button
+          aria-label="Next Page"
           class="ant-pagination-item-link"
+          role="button"
           tabindex="-1"
           type="button"
         >
@@ -468,13 +469,14 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
         class="ant-pagination css-var-_R_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -517,12 +519,12 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -620,13 +622,14 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
         class="ant-pagination css-var-_R_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -669,12 +672,12 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -772,13 +775,14 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
         class="ant-pagination css-var-_R_0_ ant-pagination-simple"
       >
         <li
-          aria-disabled="true"
           class="ant-pagination-prev ant-pagination-disabled"
-          title="Previous Page"
         >
           <button
+            aria-disabled="true"
+            aria-label="Previous Page"
             class="ant-pagination-item-link"
             disabled=""
+            role="button"
             tabindex="-1"
             type="button"
           >
@@ -821,12 +825,12 @@ exports[`renders components/actions/demo/variant.tsx correctly 1`] = `
           5
         </li>
         <li
-          aria-disabled="false"
           class="ant-pagination-next"
-          title="Next Page"
         >
           <button
+            aria-label="Next Page"
             class="ant-pagination-item-link"
+            role="button"
             tabindex="-1"
             type="button"
           >

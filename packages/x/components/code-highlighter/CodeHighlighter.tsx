@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import React, { lazy, Suspense } from 'react';
-import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { PrismAsyncLight as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import useXComponentConfig from '../_util/hooks/use-x-component-config';
 import Actions from '../actions';
@@ -16,37 +16,8 @@ const customOneLight = {
   },
 };
 
-// Module-level cache for loaded language highlighters
-const highlighterCache = new Map<string, React.LazyExoticComponent<React.ComponentType<any>>>();
 // Full Prism highlighter (cached, loaded on demand)
 let FullPrismHighlighter: React.LazyExoticComponent<React.ComponentType<any>> | null = null;
-
-const getAsyncHighlighter = (lang: string) => {
-  if (!highlighterCache.has(lang)) {
-    const LazyHighlighter = lazy(async () => {
-      try {
-        const langModule = await import(
-          `react-syntax-highlighter/dist/esm/languages/prism/${lang}`
-        );
-        SyntaxHighlighter.registerLanguage(lang, langModule.default);
-      } catch (error) {
-        console.warn(`[CodeHighlighter] Failed to load language: ${lang}`, error);
-      }
-      return {
-        default: ({
-          children,
-          ...rest
-        }: { children: string } & CodeHighlighterProps['highlightProps']) => (
-          <SyntaxHighlighter language={lang} {...rest}>
-            {children}
-          </SyntaxHighlighter>
-        ),
-      };
-    });
-    highlighterCache.set(lang, LazyHighlighter);
-  }
-  return highlighterCache.get(lang)!;
-};
 
 const getFullPrismHighlighter = () => {
   if (!FullPrismHighlighter) {
@@ -95,6 +66,9 @@ const InternalCodeHighlighter = React.forwardRef<HTMLDivElement, CodeHighlighter
     style = {},
     highlightProps,
     prismLightMode = true,
+    showLineNumber,
+    wrapLongLines,
+    showCopyButton = true,
     ...restProps
   } = props;
 
@@ -105,13 +79,10 @@ const InternalCodeHighlighter = React.forwardRef<HTMLDivElement, CodeHighlighter
   const contextConfig = useXComponentConfig('codeHighlighter');
 
   // Get the appropriate highlighter component
-  // - prismLightMode = true (default): Use PrismLight with async language loading
+  // - prismLightMode = true (default): Use PrismAsyncLight, which loads AND registers the
+  //   grammar for `lang` on demand through a statically analyzable loader map
   // - prismLightMode = false: Use full Prism (all languages included)
-  const Highlighter = prismLightMode
-    ? lang
-      ? getAsyncHighlighter(lang)
-      : SyntaxHighlighter
-    : getFullPrismHighlighter();
+  const Highlighter = prismLightMode ? SyntaxHighlighter : getFullPrismHighlighter();
 
   // ============================ Early Returns ============================
   if (!children) {
@@ -165,7 +136,7 @@ const InternalCodeHighlighter = React.forwardRef<HTMLDivElement, CodeHighlighter
           >
             {lang}
           </span>
-          <Actions.Copy text={children} />
+          {showCopyButton ? <Actions.Copy text={children} /> : null}
         </div>
       );
     }
@@ -184,6 +155,8 @@ const InternalCodeHighlighter = React.forwardRef<HTMLDivElement, CodeHighlighter
     <Highlighter
       language={lang}
       wrapLines={true}
+      showLineNumbers={showLineNumber}
+      wrapLongLines={wrapLongLines}
       style={customOneLight}
       codeTagProps={{ style: { background: 'transparent' } }}
       {...highlightProps}

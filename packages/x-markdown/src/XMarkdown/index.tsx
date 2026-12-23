@@ -1,8 +1,9 @@
 import { clsx } from 'clsx';
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
+import { useHighlightFade, useHighlightFadeSupported } from './hooks/useHighlightFade';
 import { XMarkdownProps } from './interface';
 import Section from './Section';
 import { resolveStreaming } from './utils/streaming';
@@ -26,6 +27,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     protectCustomTagNewlines,
     disableCustomTagBlockMarkdown,
     escapeRawHtml,
+    cjkFriendly = true,
     debug,
     disableDefaultStyles,
   } = props;
@@ -88,6 +90,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
         protectCustomTagNewlines,
         disableCustomTagBlockMarkdown,
         escapeRawHtml,
+        cjkFriendly,
       }),
     [
       config,
@@ -97,24 +100,49 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
       protectCustomTagNewlines,
       disableCustomTagBlockMarkdown,
       escapeRawHtml,
+      cjkFriendly,
     ],
   );
 
-  // The renderer only reads enableAnimation and animationConfig from
-  // `streaming`, so depend on those rather than on the object: an inline
-  // `streaming={{ hasNextChunk }}` literal (the documented usage) must not
+  // The renderer only reads enableAnimation, animationConfig and
+  // animateInsideComponents from `streaming`, so depend on those rather than
+  // on the object: an inline `streaming={{ hasNextChunk }}` literal (the
+  // documented usage) must not
   // rebuild the renderer — and with it every memoised section — per render.
-  const enableAnimation = streaming?.enableAnimation;
   const animationConfig = streaming?.animationConfig;
+  // `engine: 'highlight'` fades text in on the root without touching the DOM;
+  // where the API is missing (or broke at runtime) the DOM fade takes over.
+  const highlightFadeSupported = useHighlightFadeSupported();
+  const highlightFade =
+    !!streaming?.enableAnimation &&
+    animationConfig?.engine === 'highlight' &&
+    highlightFadeSupported;
+  const enableAnimation = streaming?.enableAnimation && !highlightFade;
+  const animateInsideComponents = streaming?.animateInsideComponents;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useHighlightFade(
+    rootRef,
+    !!output,
+    highlightFade,
+    !!streaming?.hasNextChunk,
+    animationConfig?.fadeDuration ?? 200,
+  );
   const renderer = useMemo(
     () =>
       new Renderer({
         components: mergedComponents,
         componentsProps,
         dompurifyConfig,
-        streaming: { enableAnimation, animationConfig },
+        streaming: { enableAnimation, animationConfig, animateInsideComponents },
       }),
-    [mergedComponents, componentsProps, dompurifyConfig, enableAnimation, animationConfig],
+    [
+      mergedComponents,
+      componentsProps,
+      dompurifyConfig,
+      enableAnimation,
+      animationConfig,
+      animateInsideComponents,
+    ],
   );
 
   const htmlString = useMemo(() => {
@@ -151,7 +179,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
 
   return (
     <>
-      <div className={mergedCls} style={style}>
+      <div ref={rootRef} className={mergedCls} style={style}>
         {sectionedContent ?? renderedContent}
       </div>
       {debug ? <DebugPanel /> : null}

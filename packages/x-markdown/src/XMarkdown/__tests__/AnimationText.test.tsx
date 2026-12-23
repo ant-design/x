@@ -196,6 +196,32 @@ describe('AnimationText Component', () => {
       expect(spans[spans.length - 1]).toEqual(['abcde', 'fgh.']);
     });
 
+    it('applies maxSentenceChars across a burst without replacing the visible span', () => {
+      const config = { splitBy: 'sentence' as const, maxSentenceChars: 5 };
+      const { container, rerender } = render(<AnimationText text="ab" animationConfig={config} />);
+      const first = container.firstChild;
+
+      rerender(<AnimationText text="abcdefghijk. Tail" animationConfig={config} />);
+
+      expect(container.firstChild).toBe(first);
+      expect(Array.from(container.children, (span) => span.textContent)).toEqual([
+        'abcde',
+        'fghij',
+        'k.',
+        ' Tail',
+      ]);
+    });
+
+    it('keeps code points intact at the sentence limit on initial render and replacement', () => {
+      const config = { splitBy: 'sentence' as const, maxSentenceChars: 2 };
+      const { container, rerender } = render(<AnimationText text="A😀BC" animationConfig={config} />);
+      const spans = () => Array.from(container.children, (span) => span.textContent);
+      expect(spans()).toEqual(['A😀', 'BC']);
+
+      rerender(<AnimationText text="新的内容" animationConfig={config} />);
+      expect(spans()).toEqual(['新的', '内容']);
+    });
+
     it('splits a multi-sentence chunk without moving text that is already shown', () => {
       const config = { splitBy: 'sentence' as const, delimiters: ['.'] };
       const { container, rerender } = render(<AnimationText text="Fir" animationConfig={config} />);

@@ -151,9 +151,11 @@ interface BoundaryScan {
   fenceLen: number;
   /** Leading `/~ run of the current line, while still at the line start */
   atLineStart: boolean;
+  lineIndent: number;
   lineFenceChar: string;
   lineFenceLen: number;
-  inInlineCode: boolean;
+  inlineCodeLen: number;
+  backtickRun: number;
 }
 
 const initialScan = (): BoundaryScan => ({
@@ -163,9 +165,11 @@ const initialScan = (): BoundaryScan => ({
   fenceChar: '',
   fenceLen: 0,
   atLineStart: true,
+  lineIndent: 0,
   lineFenceChar: '',
   lineFenceLen: 0,
-  inInlineCode: false,
+  inlineCodeLen: 0,
+  backtickRun: 0,
 });
 
 /**
@@ -186,10 +190,12 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inFence = false;
         }
       }
+      scan.lineIndent = 0;
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
       scan.atLineStart = true;
-      scan.inInlineCode = false;
+      scan.inlineCodeLen = 0;
+      scan.backtickRun = 0;
       // A line end is always a boundary, code included: revealing code line
       // by line is the natural typewriter rhythm, and a paragraph break is a
       // sentence boundary whatever `delimiters` says.
@@ -197,6 +203,12 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       continue;
     }
     if (scan.atLineStart) {
+      // Match useStreaming: up to three spaces can precede either fence.
+      if (char === ' ' && scan.lineFenceLen === 0 && scan.lineIndent < 3) {
+        scan.lineIndent += 1;
+        if (!scan.inFence && delimiters.has(char)) scan.boundaries.push(i + 1);
+        continue;
+      }
       if ((char === '`' || char === '~') && (scan.lineFenceLen === 0 || scan.lineFenceChar === char)) {
         scan.lineFenceChar = char;
         scan.lineFenceLen += 1;
@@ -205,15 +217,28 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       scan.atLineStart = false;
       // One or two leading backticks were not a fence: they opened inline code.
       if (scan.lineFenceChar === '`' && scan.lineFenceLen < 3) {
-        scan.inInlineCode = scan.lineFenceLen % 2 === 1;
+        scan.inlineCodeLen = scan.lineFenceLen;
       }
     }
-    if (scan.inFence) continue;
-    if (char === '`') {
-      scan.inInlineCode = !scan.inInlineCode;
+    if (scan.inFence) {
+      // A closing run followed by non-whitespace is part of the code.
+      if (scan.lineFenceLen >= 3 && !/\s/.test(char)) scan.lineFenceLen = 0;
       continue;
     }
-    if (!scan.inInlineCode && delimiters.has(char)) {
+    if (char === '`') {
+      scan.backtickRun += 1;
+      continue;
+    }
+    // A run can span chunks. Only a complete run of the opening length closes a code span.
+    if (scan.backtickRun > 0) {
+      if (scan.inlineCodeLen === 0) {
+        scan.inlineCodeLen = scan.backtickRun;
+      } else if (scan.backtickRun === scan.inlineCodeLen) {
+        scan.inlineCodeLen = 0;
+      }
+      scan.backtickRun = 0;
+    }
+    if (scan.inlineCodeLen === 0 && delimiters.has(char)) {
       scan.boundaries.push(i + 1);
     }
   }
@@ -388,6 +413,7 @@ const useTypewriter = (
       wasEnabledRef.current = true;
       scanRef.current = initialScan();
       cursorRef.current = input.length;
+      pauseUntilRef.current = 0;
       commit(input.length);
       lastChunkAtRef.current = null;
       chunkIntervalRef.current = DEFAULT_CHUNK_INTERVAL_MS;
@@ -399,6 +425,7 @@ const useTypewriter = (
       stop();
       scanRef.current = initialScan();
       cursorRef.current = input.length;
+      pauseUntilRef.current = 0;
       commit(input.length);
       lastChunkAtRef.current = null;
       chunkIntervalRef.current = DEFAULT_CHUNK_INTERVAL_MS;

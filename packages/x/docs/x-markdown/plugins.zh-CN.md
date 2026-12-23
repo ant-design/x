@@ -17,7 +17,7 @@ order: 1
 ### 可从 `@ant-design/x-markdown/plugins/插件名` 引入插件。
 
 ```tsx
-import Latex from '@ant-design/x-markdown/plugins/latex';
+import Latex from '@ant-design/x-markdown/plugins/Latex';
 ```
 
 ### 从浏览器引入
