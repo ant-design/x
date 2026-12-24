@@ -179,11 +179,20 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(htmlStyleRaw).not.toContain('<style');
     expect(htmlStyleRaw).toContain('safe-after-style');
 
-    // <textarea> decodes entities once and strips leading entity-encoded LF like double browser HTML5 parse
+    // <textarea> decodes entities once and strips leading entity-encoded LF like double browser HTML5 parse,
+    // while forbidden/unwrapped <textarea> only strips the single first-parse LF
     const textareaOut = renderToStaticMarkup(
       <XMarkdown content="<div><textarea>&#10;draft &amp; &lt;b&gt;</textarea></div>" />,
     );
     expect(textareaOut).toContain('<textarea>draft &amp; &lt;b&gt;</textarea>');
+
+    const unwrappedTextareaOut = renderToStaticMarkup(
+      <XMarkdown
+        content={'<div><textarea>\n&#10;x</textarea></div>'}
+        dompurifyConfig={{ FORBID_TAGS: ['textarea'] }}
+      />,
+    );
+    expect(unwrappedTextareaOut).toBe('<div class="x-markdown"><div>\nx</div></div>');
 
     const textareaTplOut = renderToStaticMarkup(
       <XMarkdown

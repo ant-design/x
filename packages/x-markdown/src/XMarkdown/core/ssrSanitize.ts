@@ -1742,6 +1742,7 @@ const normalizePreformattedChildren = (
   rawChildren: DOMNode[],
   elemNs: string,
   lcTag: string,
+  stripSecondNewline: boolean,
 ): DOMNode[] => {
   if (elemNs !== HTML_NAMESPACE || !PRE_NEWLINE_STRIP_TAGS.has(lcTag) || rawChildren.length === 0) {
     return rawChildren;
@@ -1757,8 +1758,9 @@ const normalizePreformattedChildren = (
   const data = (first as Text).data;
   if (data.charCodeAt(0) !== 0x0a) return children;
   // Client XMarkdown parses HTML twice in the browser (DOMPurify DOMParser +
-  // html-react-parser <template>), each stripping one leading LF per WHATWG HTML5.
-  const stripCount = data.charCodeAt(1) === 0x0a ? 2 : 1;
+  // html-react-parser <template>). Strip a second leading LF only when the
+  // preformatted element itself survives into the second browser parse.
+  const stripCount = stripSecondNewline && data.charCodeAt(1) === 0x0a ? 2 : 1;
   const restData = data.slice(stripCount);
   if (!restData) return children.slice(1);
   return [new Text(restData), ...children.slice(1)];
@@ -1799,6 +1801,7 @@ const collectDeepTextIteratively = (
       (node.children || []) as DOMNode[],
       elemNs,
       lcTag,
+      false,
     );
     if (isDisallowedRawStyle(lcTag, elemNs, policy, prepared)) {
       continue;
@@ -1875,17 +1878,21 @@ const sanitizeNodeList = (
       lcTag = 'img';
     }
     const elemNs = resolveParsedChildNamespace(curNs, curTag, lcTag);
+    const permitted = isTagPermitted(lcTag, policy);
+    const validNs = permitted && isValidNamespace(elemNs, curNs, curTag, lcTag, policy);
+    const keepTag = validNs && domDepth < MAX_SSR_DOM_DEPTH;
     const preparedChildren = normalizePreformattedChildren(
       (el.children || []) as DOMNode[],
       elemNs,
       lcTag,
+      keepTag,
     );
 
     if (isDisallowedRawStyle(lcTag, elemNs, policy, preparedChildren)) {
       continue;
     }
 
-    if (!isTagPermitted(lcTag, policy)) {
+    if (!permitted) {
       if (isHtmlImageAlias && preparedChildren.length > 0) {
         workStack.push({ nodes: preparedChildren, idx: 0, ns: curNs, tag: curTag });
       } else if (
@@ -1898,7 +1905,7 @@ const sanitizeNodeList = (
       continue;
     }
 
-    if (!isValidNamespace(elemNs, curNs, curTag, lcTag, policy)) {
+    if (!validNs) {
       continue;
     }
 
