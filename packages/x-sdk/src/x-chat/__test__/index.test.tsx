@@ -1,5 +1,5 @@
 import React, { useImperativeHandle, useState } from 'react';
-import { fireEvent, render, renderHook, sleep, waitFakeTimer } from '../../../tests/utils';
+import { act, fireEvent, render, renderHook, sleep, waitFakeTimer } from '../../../tests/utils';
 import { DefaultChatProvider } from '../../chat-providers';
 import XRequest from '../../x-request';
 import useXChat, { MessageStatus, SimpleType, XChatConfig } from '../index';
@@ -100,6 +100,39 @@ describe('useXChat', () => {
         status: 'local',
       },
     ]);
+  });
+
+  it.each([0, false])('keeps %p as the first updating message', async (value) => {
+    const onUpdate = jest.fn();
+    const request = XRequest<ChatInput, number | boolean, SimpleType>('http://localhost:8000/', {
+      manual: true,
+      callbacks: { onUpdate, onSuccess: jest.fn(), onError: jest.fn() },
+    });
+    jest.spyOn(request, 'run').mockImplementation(() => {});
+    const provider = new DefaultChatProvider({ request });
+    const { result } = renderHook(() =>
+      useXChat<SimpleType, SimpleType, ChatInput, number | boolean>({ provider }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current!.onRequest({ query: 'test' });
+    });
+
+    const headers = new Headers();
+    act(() => {
+      request.options.callbacks?.onUpdate?.(value, headers);
+      jest.runOnlyPendingTimers();
+    });
+    expect(onUpdate).toHaveBeenCalledWith(value, headers, expectMessage(value, 'updating'));
+    expect(result.current!.messages[1]).toEqual(expectMessage(value, 'updating'));
+
+    act(() => {
+      request.options.callbacks?.onSuccess([value], headers);
+      jest.runOnlyPendingTimers();
+    });
+    expect(result.current!.messages[1]).toEqual(expectMessage(value, 'success'));
   });
 
   describe('requestPlaceholder', () => {

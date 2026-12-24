@@ -228,6 +228,25 @@ describe('XRequest Class', () => {
     );
   });
 
+  test('reports zero and false in both streaming callbacks', async () => {
+    const headers = { get: jest.fn().mockReturnValue('application/x-ndjson') };
+    mockedXFetch.mockResolvedValueOnce({ headers, body: mockNdJsonReadableStream() });
+    const request = XRequest(baseURL, {
+      callbacks,
+      transformStream: new TransformStream<string, number | boolean>({
+        transform(chunk, controller) {
+          controller.enqueue(JSON.parse(chunk).event === 'delta' ? false : 0);
+        },
+      }),
+    });
+
+    await request.asyncHandler;
+    expect(callbacks.onUpdate).toHaveBeenCalledTimes(2);
+    expect(callbacks.onUpdate).toHaveBeenNthCalledWith(1, 0, headers);
+    expect(callbacks.onUpdate).toHaveBeenNthCalledWith(2, false, headers);
+    expect(callbacks.onSuccess).toHaveBeenCalledWith([0, false], headers);
+  });
+
   test('should create request and handle custom response by response headers', async () => {
     const headers = {
       get: jest.fn().mockReturnValue('application/x-custom'),
