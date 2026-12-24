@@ -404,6 +404,31 @@ describe('XRequest Class', () => {
     expect(request.isStreamTimeout).toBe(true);
   });
 
+  test.each(['during', 'after'])('abort %s onError prevents a retry', async (when) => {
+    jest.useFakeTimers();
+    try {
+      mockedXFetch.mockRejectedValue(new Error('Fetch failed'));
+      const request = XRequest(baseURL, {
+        ...options,
+        retryInterval: 500,
+        retryTimes: 1,
+        callbacks: {
+          ...callbacks,
+          onError: () => {
+            if (when === 'during') request.abort();
+          },
+        },
+      });
+      await request.asyncHandler;
+      if (when === 'after') request.abort();
+      await jest.advanceTimersByTimeAsync(500);
+      expect(mockedXFetch).toHaveBeenCalledTimes(1);
+      expect(request.isRequesting).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('should retry when request failed', async () => {
     jest.useFakeTimers();
     const headers = {
