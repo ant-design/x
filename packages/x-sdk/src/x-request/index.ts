@@ -164,7 +164,7 @@ export class XRequestClass<
 > extends AbstractXRequestClass<Input, Output, ChatMessage> {
   private _asyncHandler!: Promise<any>;
 
-  private timeoutHandler!: number;
+  private timeoutHandler?: number;
   private _isTimeout = false;
   private streamTimeoutHandler!: number;
   private _isStreamTimeout = false;
@@ -267,13 +267,20 @@ export class XRequestClass<
       signal,
       middlewares,
     };
+    this.isTimeout = false;
+    let timedOut = false;
+    let timeoutRetryInterval: number | void;
+    let timeoutId: number | undefined;
     if (timeout && timeout > 0) {
-      this.timeoutHandler = window.setTimeout(() => {
+      timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        if (signal !== this.abortController.signal) return;
         this.isTimeout = true;
-        this.finishRequest();
-        callbacks?.onError?.(new Error('TimeoutError'));
+        this.finishRequest(signal);
+        timeoutRetryInterval = callbacks?.onError?.(new Error('TimeoutError'));
       }, timeout);
     }
+    this.timeoutHandler = timeoutId;
     this.startRequest();
     // save and export a async handler to wait for the request to be finished
     // though it is not necessary, but it is useful for some scenarios
@@ -282,9 +289,8 @@ export class XRequestClass<
       ...requestInit,
     })
       .then(async (response) => {
-        clearTimeout(this.timeoutHandler);
-
-        if (this.isTimeout) return;
+        clearTimeout(timeoutId);
+        if (timedOut) return;
 
         if (transformStream) {
           let transformer = transformStream as XStreamOptions<Output>['transformStream'];
@@ -325,15 +331,18 @@ export class XRequestClass<
         }
       })
       .catch((error) => {
-        clearTimeout(this.timeoutHandler);
-        this.finishRequest();
+        clearTimeout(timeoutId);
+        this.finishRequest(signal);
         // abort() throw a DOMException, so we need to check it
         const err =
           error instanceof Error || error instanceof DOMException
             ? error
             : new Error('Unknown error!');
         // get retry interval from return of onError or options
-        const returnOfOnError = callbacks?.onError?.(err);
+        // A late rejection can still trigger a retry, but the timeout already
+        // delivered this attempt's error callback.
+        const returnOfOnError = timedOut ? timeoutRetryInterval : callbacks?.onError?.(err);
+        if (signal !== this.abortController.signal || signal.aborted) return;
         // ignore abort error
         if (err.name !== 'AbortError') {
           const retryInterval =
@@ -365,7 +374,8 @@ export class XRequestClass<
     this._isRequesting = true;
   }
 
-  private finishRequest() {
+  private finishRequest(requestSignal?: AbortSignal) {
+    if (requestSignal && requestSignal !== this.abortController.signal) return;
     this._isRequesting = false;
   }
 
@@ -464,13 +474,11 @@ export class XRequestClass<
     if ((chunk as JSONOutPut)?.success === false) {
       const error = new Error((chunk as JSONOutPut).message || 'System error');
       error.name = (chunk as JSONOutPut).name || 'SystemError';
-      if (requestSignal === this.abortController.signal) {
-        this.finishRequest();
-      }
+      this.finishRequest(requestSignal);
       callbacks?.onError?.(error, chunk, response.headers);
     } else {
       callbacks?.onUpdate?.(chunk, response.headers);
-      this.finishRequest();
+      this.finishRequest(requestSignal);
       // keep type consistency with stream mode
       callbacks?.onSuccess?.([chunk], response.headers);
     }
