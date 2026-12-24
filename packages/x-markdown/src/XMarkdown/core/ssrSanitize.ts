@@ -790,7 +790,6 @@ const ALL_MATHML_TAG_SET = new Set([
 const COMMON_SVG_AND_HTML_TAGS = new Set(['a', 'font', 'script', 'style', 'title']);
 const PRE_BODY_HEAD_TAGS = new Set([
   'base',
-  'head',
   'link',
   'meta',
   'noframes',
@@ -804,6 +803,7 @@ const HTML5_SVG_INTEGRATION_POINTS = new Set(['desc', 'foreignobject', 'title'])
 const DEFAULT_HTML_INTEGRATION_POINTS = new Set(['annotation-xml']);
 const DEFAULT_MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mn', 'mo', 'ms', 'mtext']);
 const PRE_NEWLINE_STRIP_TAGS = new Set(['listing', 'pre', 'textarea']);
+const RAW_MARKUP_RE = /<[/\w!]/;
 const MAX_SSR_DOM_DEPTH = 256;
 const RESERVED_CUSTOM_ELEMENT_NAMES = new Set([
   'annotation-xml',
@@ -1274,7 +1274,6 @@ interface CustomElementPolicy {
 interface ResolvedPolicy {
   allowedTags: Set<string>;
   forbidTags: Set<string>;
-  explicitUserTags: Set<string>;
   forbidContents: Set<string>;
   allowedAttrs: Set<string>;
   forbidAttrs: Set<string>;
@@ -1344,12 +1343,10 @@ const resolvePolicy = (config: DOMPurifyConfig): ResolvedPolicy => {
     hasOwn.call(config, 'ALLOWED_ATTR') && Array.isArray(config.ALLOWED_ATTR)
       ? toLowerSet(config.ALLOWED_ATTR)
       : new Set(DEFAULT_ATTR_SET);
-  let explicitUserTags = hasCustomAllowedTags ? toLowerSet(config.ALLOWED_TAGS) : new Set<string>();
 
   if (hasOwn.call(config, 'USE_PROFILES') && config.USE_PROFILES) {
     baseTags = new Set(['#text']);
     baseAttrs = new Set<string>();
-    explicitUserTags = new Set<string>();
     if (typeof config.USE_PROFILES === 'object') {
       if (config.USE_PROFILES.html === true) {
         addAll(baseTags, HTML_TAGS);
@@ -1378,9 +1375,7 @@ const resolvePolicy = (config: DOMPurifyConfig): ResolvedPolicy => {
     if (typeof config.ADD_TAGS === 'function') {
       extraTagCheck = config.ADD_TAGS;
     } else if (Array.isArray(config.ADD_TAGS)) {
-      const addTags = toLowerSet(config.ADD_TAGS);
-      addAll(baseTags, addTags);
-      addAll(explicitUserTags, addTags);
+      addAll(baseTags, toLowerSet(config.ADD_TAGS));
     }
   }
 
@@ -1399,7 +1394,6 @@ const resolvePolicy = (config: DOMPurifyConfig): ResolvedPolicy => {
       : new Set<string>();
   for (const t of forbidTags) {
     baseTags.delete(t);
-    explicitUserTags.delete(t);
   }
 
   if (keepContent) {
@@ -1469,7 +1463,6 @@ const resolvePolicy = (config: DOMPurifyConfig): ResolvedPolicy => {
   return {
     allowedTags: baseTags,
     forbidTags,
-    explicitUserTags,
     forbidContents,
     allowedAttrs: baseAttrs,
     forbidAttrs,
@@ -1625,6 +1618,23 @@ const pushNode = (list: DOMNode[], node: DOMNode): void => {
 const isElementLikeNode = (node: DOMNode): node is Element =>
   node.type === 'tag' || node.type === 'style' || node.type === 'script';
 
+const decodeHtmlEntitiesOnce = (rawText: string): string => {
+  if (rawText.indexOf('&') === -1) return rawText;
+  const wrapper = htmlToDOM(`<span>${rawText.replace(/</g, '&lt;')}</span>`) as DOMNode[];
+  const span = wrapper[0] as Element | undefined;
+  const child = span?.children?.[0] as Text | undefined;
+  return child && child.type === 'text' ? child.data : rawText;
+};
+
+const hasRawMarkupInStyle = (children: DOMNode[]): boolean => {
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (isElementLikeNode(child)) return true;
+    if (child.type === 'text' && RAW_MARKUP_RE.test((child as Text).data)) return true;
+  }
+  return false;
+};
+
 const resolveParsedChildNamespace = (
   parentNs: string,
   parentTag: string,
@@ -1646,7 +1656,12 @@ const resolveParsedChildNamespace = (
   if (parentNs === MATHML_NAMESPACE) {
     if (parentTag === 'annotation-xml' || DEFAULT_MATHML_TEXT_INTEGRATION_POINTS.has(parentTag)) {
       if (lcTag === 'svg') return SVG_NAMESPACE;
-      if (lcTag === 'math' || ALL_MATHML_TAG_SET.has(lcTag)) return MATHML_NAMESPACE;
+      if (lcTag === 'math' || lcTag === 'mglyph' || lcTag === 'malignmark') {
+        return MATHML_NAMESPACE;
+      }
+      if (parentTag === 'annotation-xml' && ALL_MATHML_TAG_SET.has(lcTag)) {
+        return MATHML_NAMESPACE;
+      }
       return HTML_NAMESPACE;
     }
     return MATHML_NAMESPACE;
@@ -1752,6 +1767,9 @@ const collectDeepTextIteratively = (
     const node = top.nodes[top.idx++];
     if (node.type === 'text') {
       let textData = (node as Text).data;
+      if (top.ns === HTML_NAMESPACE && top.tag === 'textarea') {
+        textData = decodeHtmlEntitiesOnce(textData);
+      }
       if (policy.safeForTemplates) {
         textData = scrubTemplateExpressions(textData);
       }
@@ -1762,11 +1780,23 @@ const collectDeepTextIteratively = (
     let lcTag = node.name.toLowerCase();
     if (top.ns === HTML_NAMESPACE && lcTag === 'image') lcTag = 'img';
     const elemNs = resolveParsedChildNamespace(top.ns, top.tag, lcTag);
+    const prepared = normalizePreformattedChildren(
+      (node.children || []) as DOMNode[],
+      elemNs,
+      lcTag,
+    );
+    if (
+      lcTag === 'style' &&
+      (elemNs === SVG_NAMESPACE || policy.safeForXml) &&
+      hasRawMarkupInStyle(prepared)
+    ) {
+      continue;
+    }
     const permitted = isTagPermitted(lcTag, policy);
     if (!permitted) {
-      if (policy.keepContent && !policy.forbidContents.has(lcTag) && node.children?.length) {
+      if (policy.keepContent && !policy.forbidContents.has(lcTag) && prepared.length) {
         stack.push({
-          nodes: normalizePreformattedChildren(node.children as DOMNode[], elemNs, lcTag),
+          nodes: prepared,
           idx: 0,
           ns: elemNs,
           tag: lcTag,
@@ -1775,9 +1805,9 @@ const collectDeepTextIteratively = (
       continue;
     }
     if (!isValidNamespace(elemNs, top.ns, top.tag, lcTag, policy)) continue;
-    if (!VOID_TAGS.has(lcTag) && node.children?.length) {
+    if (!VOID_TAGS.has(lcTag) && prepared.length) {
       stack.push({
-        nodes: normalizePreformattedChildren(node.children as DOMNode[], elemNs, lcTag),
+        nodes: prepared,
         idx: 0,
         ns: elemNs,
         tag: lcTag,
@@ -1793,7 +1823,8 @@ const sanitizeNodeList = (
   policy: ResolvedPolicy,
   parentNs: string,
   parentTag: string,
-  depth: number,
+  domDepth: number,
+  callDepth: number,
 ): DOMNode[] => {
   const result: DOMNode[] = [];
 
@@ -1802,6 +1833,9 @@ const sanitizeNodeList = (
     if (node.type === 'text') {
       if (!policy.allowText) continue;
       let textData = (node as Text).data;
+      if (parentNs === HTML_NAMESPACE && parentTag === 'textarea') {
+        textData = decodeHtmlEntitiesOnce(textData);
+      }
       if (policy.safeForTemplates) {
         textData = scrubTemplateExpressions(textData);
       }
@@ -1826,10 +1860,9 @@ const sanitizeNodeList = (
     );
 
     if (
-      policy.safeForXml &&
-      elemNs === HTML_NAMESPACE &&
       lcTag === 'style' &&
-      preparedChildren.some((child) => isElementLikeNode(child))
+      (elemNs === SVG_NAMESPACE || policy.safeForXml) &&
+      hasRawMarkupInStyle(preparedChildren)
     ) {
       continue;
     }
@@ -1837,9 +1870,9 @@ const sanitizeNodeList = (
     if (!isTagPermitted(lcTag, policy)) {
       if (policy.keepContent && !policy.forbidContents.has(lcTag)) {
         const unwrapped =
-          depth >= MAX_SSR_DOM_DEPTH
+          domDepth >= MAX_SSR_DOM_DEPTH || callDepth >= MAX_SSR_DOM_DEPTH
             ? collectDeepTextIteratively(preparedChildren, policy, elemNs, lcTag)
-            : sanitizeNodeList(preparedChildren, policy, elemNs, lcTag, depth);
+            : sanitizeNodeList(preparedChildren, policy, elemNs, lcTag, domDepth, callDepth + 1);
         for (let j = 0; j < unwrapped.length; j++) {
           pushNode(result, unwrapped[j]);
         }
@@ -1851,7 +1884,7 @@ const sanitizeNodeList = (
       continue;
     }
 
-    if (depth >= MAX_SSR_DOM_DEPTH) {
+    if (domDepth >= MAX_SSR_DOM_DEPTH || callDepth >= MAX_SSR_DOM_DEPTH) {
       const flattened = collectDeepTextIteratively(preparedChildren, policy, elemNs, lcTag);
       for (let j = 0; j < flattened.length; j++) {
         pushNode(result, flattened[j]);
@@ -1953,7 +1986,7 @@ const sanitizeNodeList = (
 
     const rawChildren = VOID_TAGS.has(lcTag)
       ? []
-      : sanitizeNodeList(preparedChildren, policy, elemNs, lcTag, depth + 1);
+      : sanitizeNodeList(preparedChildren, policy, elemNs, lcTag, domDepth + 1, callDepth + 1);
     const cleanEl = new Element(canonicalTag, cleanAttribs, []);
     cleanEl.children =
       canonicalTag === 'table'
@@ -1978,51 +2011,78 @@ const normalizeDocumentBodyNodes = (
   const leadingWhitespace = leadingMatch ? leadingMatch[0] : '';
   const bodyNodes: DOMNode[] = [];
   let inPreBody = true;
+  const stack: Array<{ list: DOMNode[]; idx: number }> = [{ list: parsed, idx: 0 }];
 
-  const visitTopLevel = (list: DOMNode[]): void => {
-    for (let i = 0; i < list.length; i++) {
-      const node = list[i];
-      if (!inPreBody) {
-        bodyNodes.push(node);
-        continue;
-      }
-
-      if (node.type === 'text') {
-        const trimmed = (node as Text).data.replace(/^[\n\t\f ]+/, '');
-        if (!trimmed) continue;
-        inPreBody = false;
-        bodyNodes.push(new Text(trimmed));
-        continue;
-      }
-
-      if (!isElementLikeNode(node)) {
-        continue;
-      }
-
-      const lcTag = node.name.toLowerCase();
-      if (lcTag === 'html') {
-        visitTopLevel((node.children || []) as DOMNode[]);
-        continue;
-      }
-      if (lcTag === 'body') {
-        inPreBody = false;
-        visitTopLevel((node.children || []) as DOMNode[]);
-        continue;
-      }
-      if (PRE_BODY_HEAD_TAGS.has(lcTag)) {
-        continue;
-      }
-
-      inPreBody = false;
-      bodyNodes.push(node);
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    if (top.idx >= top.list.length) {
+      stack.pop();
+      continue;
     }
-  };
+    const node = top.list[top.idx++];
+    if (!inPreBody) {
+      bodyNodes.push(node);
+      continue;
+    }
 
-  visitTopLevel(parsed);
+    if (node.type === 'text') {
+      const trimmed = (node as Text).data.replace(/^[\n\t\f ]+/, '');
+      if (!trimmed) continue;
+      inPreBody = false;
+      bodyNodes.push(new Text(trimmed));
+      continue;
+    }
+
+    if (!isElementLikeNode(node)) {
+      continue;
+    }
+
+    const lcTag = node.name.toLowerCase();
+    if (lcTag === 'html' || lcTag === 'head') {
+      const children = (node.children || []) as DOMNode[];
+      if (children.length > 0) stack.push({ list: children, idx: 0 });
+      continue;
+    }
+    if (lcTag === 'body') {
+      inPreBody = false;
+      const children = (node.children || []) as DOMNode[];
+      if (children.length > 0) stack.push({ list: children, idx: 0 });
+      continue;
+    }
+    if (PRE_BODY_HEAD_TAGS.has(lcTag)) {
+      continue;
+    }
+
+    inPreBody = false;
+    bodyNodes.push(node);
+  }
+
   if (leadingWhitespace) {
     bodyNodes.unshift(new Text(leadingWhitespace));
   }
   return bodyNodes;
+};
+
+const decodeTextareaEntitiesInTree = (rootNodes: DOMNode[]): DOMNode[] => {
+  const stack: DOMNode[][] = [rootNodes];
+  while (stack.length > 0) {
+    const list = stack.pop()!;
+    for (let i = 0; i < list.length; i++) {
+      const node = list[i];
+      if (!isElementLikeNode(node) || !node.children?.length) continue;
+      if (node.name.toLowerCase() === 'textarea') {
+        for (let c = 0; c < node.children.length; c++) {
+          const child = node.children[c];
+          if (child.type === 'text') {
+            (child as Text).data = decodeHtmlEntitiesOnce((child as Text).data);
+          }
+        }
+      } else {
+        stack.push(node.children as DOMNode[]);
+      }
+    }
+  }
+  return rootNodes;
 };
 
 const escapeHtmlText = (text: string): string =>
@@ -2075,13 +2135,13 @@ export const sanitizeHtmlToDomForSSR = (htmlString: string, config: DOMPurifyCon
   const parsed = htmlToDOM(normalizedHtml, { lowerCaseAttributeNames: false }) as DOMNode[];
   const policy = resolvePolicy(config);
   const bodyNodes = normalizeDocumentBodyNodes(parsed, normalizedHtml, policy);
-  const cleanNodes = sanitizeNodeList(bodyNodes, policy, policy.rootNamespace, 'template', 0);
+  const cleanNodes = sanitizeNodeList(bodyNodes, policy, policy.rootNamespace, 'template', 0, 0);
   if (policy.safeForTemplates && cleanNodes.length > 0) {
     const scrubbedHtml = scrubTemplateExpressions(serializeCleanDom(cleanNodes));
-    return linkSiblings(
+    const reparsed = decodeTextareaEntitiesInTree(
       htmlToDOM(scrubbedHtml, { lowerCaseAttributeNames: false }) as DOMNode[],
-      null,
     );
+    return linkSiblings(reparsed, null);
   }
   return linkSiblings(cleanNodes, null);
 };
