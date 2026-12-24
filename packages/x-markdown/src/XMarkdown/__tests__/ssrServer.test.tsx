@@ -102,12 +102,14 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
       '<iframe src="https://example.com/frame"></iframe>',
       '<img src="https://example.com/a.png" onload="noop" />',
       '<img src="data:image/png;base64,AAAA" />',
-      '<img src="data:text/plain,blocked" />',
+      '<img src="data:image/avif;base64,BBBB" />',
+      '<a href="data:text/plain,blocked">data-link</a>',
+      '<video poster="data:image/png;base64,AAAA" src="data:video/mp4;base64,CCCC"></video>',
       '<a href="customscheme:blocked">link1</a>',
       '<a href="https://x.ant.design">link2</a>',
-      '<svg><foreignObject><div>dropped</div></foreignObject><path d="M0 0" /></svg>',
+      '<svg><title>Accessible SVG</title><foreignObject><div>dropped</div></foreignObject><path d="M0 0" /></svg>',
       '<span style="color: red; background: url(customscheme:blocked)">styled1</span>',
-      '<span style="background-image: url(https://example.com/bg.png); grid-template-columns: minmax(10px, 1fr)">styled2</span>',
+      '<span style="background-image: url(https://example.com/bg.png); grid-template-columns: minmax(10px, 1fr); scroll-behavior: smooth">styled2</span>',
     ].join('\n');
 
     const html = renderToStaticMarkup(<XMarkdown content={input} />);
@@ -117,12 +119,17 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(html).not.toContain('<iframe');
     expect(html).not.toContain('onload');
     expect(html).toContain('data:image/png;base64,AAAA');
+    expect(html).toContain('data:image/avif;base64,BBBB');
     expect(html).not.toContain('data:text/plain');
+    expect(html).not.toContain('poster=');
+    expect(html).toContain('data:video/mp4;base64,CCCC');
     expect(html).not.toContain('customscheme:');
     expect(html).toContain('href="https://x.ant.design"');
+    expect(html).toContain('<title>Accessible SVG</title>');
     expect(html).not.toContain('foreignObject');
     expect(html).not.toContain('dropped');
     expect(html).toContain('https://example.com/bg.png');
     expect(html).toContain('minmax(10px, 1fr)');
+    expect(html).toContain('scroll-behavior:smooth');
   });
 });

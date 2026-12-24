@@ -112,7 +112,7 @@ const HTML_TAGS = [
 ];
 
 const SVG_TAGS = [
-  'svg',
+  'a',
   'altglyph',
   'altglyphdef',
   'altglyphitem',
@@ -124,18 +124,23 @@ const SVG_TAGS = [
   'defs',
   'desc',
   'ellipse',
+  'enterkeyhint',
+  'exportparts',
   'filter',
+  'font',
   'g',
   'glyph',
   'glyphref',
   'hkern',
   'image',
+  'inputmode',
   'line',
   'lineargradient',
   'marker',
   'mask',
   'metadata',
   'mpath',
+  'part',
   'path',
   'pattern',
   'polygon',
@@ -143,10 +148,12 @@ const SVG_TAGS = [
   'radialgradient',
   'rect',
   'stop',
+  'svg',
   'switch',
   'symbol',
   'text',
   'textpath',
+  'title',
   'tref',
   'tspan',
   'view',
@@ -232,6 +239,8 @@ const DEFAULT_FORBID_CONTENTS = [
   'noframes',
   'noscript',
   'plaintext',
+  'script',
+  'style',
   'svg',
   'template',
   'thead',
@@ -280,6 +289,8 @@ const HTML_ATTRS = [
   'color',
   'cols',
   'colspan',
+  'command',
+  'commandfor',
   'controls',
   'controlslist',
   'coords',
@@ -336,6 +347,8 @@ const HTML_ATTRS = [
   'placeholder',
   'playsinline',
   'popover',
+  'popovertarget',
+  'popovertargetaction',
   'poster',
   'preload',
   'pubdate',
@@ -390,10 +403,12 @@ const SVG_ATTRS = [
   'begin',
   'bias',
   'by',
+  'class',
   'clip',
   'clip-path',
   'clip-rule',
   'clippathunits',
+  'color',
   'color-interpolation',
   'color-interpolation-filters',
   'color-profile',
@@ -434,6 +449,9 @@ const SVG_ATTRS = [
   'glyphref',
   'gradienttransform',
   'gradientunits',
+  'height',
+  'href',
+  'id',
   'image-rendering',
   'in',
   'in2',
@@ -449,6 +467,7 @@ const SVG_ATTRS = [
   'keypoints',
   'keysplines',
   'keytimes',
+  'lang',
   'lengthadjust',
   'letter-spacing',
   'lighting-color',
@@ -463,7 +482,12 @@ const SVG_ATTRS = [
   'mask-type',
   'maskcontentunits',
   'maskunits',
+  'max',
+  'media',
+  'method',
+  'min',
   'mode',
+  'name',
   'numoctaves',
   'offset',
   'opacity',
@@ -514,8 +538,10 @@ const SVG_ATTRS = [
   'stroke-miterlimit',
   'stroke-opacity',
   'stroke-width',
+  'style',
   'surfacescale',
   'systemlanguage',
+  'tabindex',
   'tablevalues',
   'targetx',
   'targety',
@@ -525,6 +551,7 @@ const SVG_ATTRS = [
   'textlength',
   'transform',
   'transform-origin',
+  'type',
   'u1',
   'u2',
   'unicode',
@@ -535,12 +562,15 @@ const SVG_ATTRS = [
   'vert-origin-y',
   'viewbox',
   'visibility',
+  'width',
   'word-spacing',
+  'wrap',
   'writing-mode',
   'x',
   'x1',
   'x2',
   'xchannelselector',
+  'xmlns',
   'y',
   'y1',
   'y2',
@@ -552,6 +582,7 @@ const SVG_ATTRS = [
 const MATHML_ATTRS = [
   'accent',
   'accentunder',
+  'align',
   'bevelled',
   'close',
   'columnalign',
@@ -560,10 +591,15 @@ const MATHML_ATTRS = [
   'columnspan',
   'denomalign',
   'depth',
+  'dir',
+  'display',
   'displaystyle',
   'encoding',
   'fence',
   'frame',
+  'height',
+  'href',
+  'id',
   'largeop',
   'length',
   'linethickness',
@@ -582,6 +618,7 @@ const MATHML_ATTRS = [
   'rowalign',
   'rowlines',
   'rowspacing',
+  'rowspan',
   'rquote',
   'rspace',
   'scriptlevel',
@@ -595,11 +632,8 @@ const MATHML_ATTRS = [
   'supscriptshift',
   'symmetric',
   'voffset',
-  'xlink:href',
-  'xlink:title',
-  'xml:id',
-  'xml:space',
-  'xmlns:xlink',
+  'width',
+  'xmlns',
 ];
 
 const SVG_CAMEL_TAGS = new Map<string, string>([
@@ -746,14 +780,51 @@ const SVG_ONLY_DEFAULT_TAGS = new Set(
 const MATHML_ONLY_DEFAULT_TAGS = new Set(
   [...ALL_MATHML_TAG_SET].filter((t) => t !== 'math' && !HTML_TAG_SET.has(t)),
 );
-const HTML_INTEGRATION_POINTS = new Set(['desc', 'foreignobject', 'title']);
-const MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mn', 'mo', 'ms', 'mtext']);
+const HTML5_SVG_INTEGRATION_POINTS = new Set(['desc', 'foreignobject', 'title']);
+const DEFAULT_HTML_INTEGRATION_POINTS = new Set(['annotation-xml']);
+const DEFAULT_MATHML_TEXT_INTEGRATION_POINTS = new Set(['mi', 'mn', 'mo', 'ms', 'mtext']);
+const PRE_NEWLINE_STRIP_TAGS = new Set(['listing', 'pre', 'textarea']);
+const RESERVED_CUSTOM_ELEMENT_NAMES = new Set([
+  'annotation-xml',
+  'color-profile',
+  'font-face',
+  'font-face-format',
+  'font-face-name',
+  'font-face-src',
+  'font-face-uri',
+  'missing-glyph',
+]);
 
 const XML_ATTRS = ['xlink:href', 'xlink:title', 'xml:id', 'xml:space', 'xmlns:xlink'];
-const DEFAULT_TAG_SET = new Set([...HTML_TAGS, ...SVG_TAGS, ...SVG_FILTER_TAGS, ...MATHML_TAGS]);
-const DEFAULT_ATTR_SET = new Set([...HTML_ATTRS, ...SVG_ATTRS, ...MATHML_ATTRS]);
+const DEFAULT_TAG_SET = new Set([
+  '#text',
+  ...HTML_TAGS,
+  ...SVG_TAGS,
+  ...SVG_FILTER_TAGS,
+  ...MATHML_TAGS,
+]);
+const DEFAULT_ATTR_SET = new Set([...HTML_ATTRS, ...SVG_ATTRS, ...MATHML_ATTRS, ...XML_ATTRS]);
 
-const CLOBBERED_DOM_NAMES = new Set([
+const CLOBBERED_DOM_PROP_LIST = [
+  'ATTRIBUTE_NODE',
+  'CDATA_SECTION_NODE',
+  'COMMENT_NODE',
+  'DOCUMENT_FRAGMENT_NODE',
+  'DOCUMENT_NODE',
+  'DOCUMENT_POSITION_CONTAINED_BY',
+  'DOCUMENT_POSITION_CONTAINS',
+  'DOCUMENT_POSITION_DISCONNECTED',
+  'DOCUMENT_POSITION_FOLLOWING',
+  'DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC',
+  'DOCUMENT_POSITION_PRECEDING',
+  'DOCUMENT_TYPE_NODE',
+  'ELEMENT_NODE',
+  'ENTITY_NODE',
+  'ENTITY_REFERENCE_NODE',
+  'NOTATION_NODE',
+  'PROCESSING_INSTRUCTION_NODE',
+  'TEXT_NODE',
+  'URL',
   '__defineGetter__',
   '__defineSetter__',
   '__lookupGetter__',
@@ -767,7 +838,50 @@ const CLOBBERED_DOM_NAMES = new Set([
   'adoptNode',
   'after',
   'anchors',
+  'append',
+  'appendChild',
   'applets',
+  'ariaAtomic',
+  'ariaAutoComplete',
+  'ariaBusy',
+  'ariaChecked',
+  'ariaColCount',
+  'ariaColIndex',
+  'ariaColIndexText',
+  'ariaColSpan',
+  'ariaCurrent',
+  'ariaDescription',
+  'ariaDisabled',
+  'ariaExpanded',
+  'ariaHasPopup',
+  'ariaHidden',
+  'ariaInvalid',
+  'ariaKeyShortcuts',
+  'ariaLabel',
+  'ariaLevel',
+  'ariaLive',
+  'ariaModal',
+  'ariaMultiLine',
+  'ariaMultiSelectable',
+  'ariaOrientation',
+  'ariaPlaceholder',
+  'ariaPosInSet',
+  'ariaPressed',
+  'ariaReadOnly',
+  'ariaRelevant',
+  'ariaRequired',
+  'ariaRoleDescription',
+  'ariaRowCount',
+  'ariaRowIndex',
+  'ariaRowIndexText',
+  'ariaRowSpan',
+  'ariaSelected',
+  'ariaSetSize',
+  'ariaSort',
+  'ariaValueMax',
+  'ariaValueMin',
+  'ariaValueNow',
+  'ariaValueText',
   'assignedSlot',
   'attachInternals',
   'attachShadow',
@@ -799,6 +913,22 @@ const CLOBBERED_DOM_NAMES = new Set([
   'constructor',
   'contains',
   'contentType',
+  'cookie',
+  'createAttribute',
+  'createAttributeNS',
+  'createCDATASection',
+  'createComment',
+  'createDocumentFragment',
+  'createElement',
+  'createElementNS',
+  'createEvent',
+  'createExpression',
+  'createNSResolver',
+  'createNodeIterator',
+  'createProcessingInstruction',
+  'createRange',
+  'createTextNode',
+  'createTreeWalker',
   'currentScript',
   'dataset',
   'defaultView',
@@ -816,13 +946,38 @@ const CLOBBERED_DOM_NAMES = new Set([
   'firstElementChild',
   'focus',
   'forms',
+  'getAttribute',
+  'getAttributeNS',
+  'getAttributeNames',
+  'getAttributeNode',
+  'getAttributeNodeNS',
+  'getBoundingClientRect',
+  'getClientRects',
+  'getElementById',
+  'getElementsByClassName',
+  'getElementsByName',
+  'getElementsByTagName',
+  'getElementsByTagNameNS',
+  'getRootNode',
+  'getSelection',
+  'hasAttribute',
+  'hasAttributeNS',
+  'hasAttributes',
+  'hasChildNodes',
+  'hasFocus',
+  'hasOwnProperty',
   'head',
   'hidden',
   'id',
   'images',
   'implementation',
   'importNode',
+  'innerHTML',
   'inputEncoding',
+  'insertAdjacentElement',
+  'insertAdjacentHTML',
+  'insertAdjacentText',
+  'insertBefore',
   'isConnected',
   'isDefaultNamespace',
   'isEqualNode',
@@ -856,6 +1011,7 @@ const CLOBBERED_DOM_NAMES = new Set([
   'offsetTop',
   'offsetWidth',
   'open',
+  'outerHTML',
   'ownerDocument',
   'parentElement',
   'parentNode',
@@ -865,17 +1021,33 @@ const CLOBBERED_DOM_NAMES = new Set([
   'previousElementSibling',
   'previousSibling',
   'propertyIsEnumerable',
+  'querySelector',
+  'querySelectorAll',
   'readyState',
   'referrer',
   'releaseEvents',
+  'remove',
+  'removeAttribute',
+  'removeAttributeNS',
+  'removeAttributeNode',
+  'removeChild',
+  'removeEventListener',
+  'replaceChild',
+  'replaceChildren',
+  'replaceWith',
   'reportValidity',
   'requestSubmit',
   'reset',
   'role',
+  'scripts',
   'scrollHeight',
   'scrollLeft',
   'scrollTop',
   'scrollWidth',
+  'setAttribute',
+  'setAttributeNS',
+  'setAttributeNode',
+  'setAttributeNodeNS',
   'shadowRoot',
   'slot',
   'style',
@@ -890,21 +1062,105 @@ const CLOBBERED_DOM_NAMES = new Set([
   'toString',
   'toggleAttribute',
   'translate',
-  'URL',
   'valueOf',
   'visibilityState',
   'webkitMatchesSelector',
   'write',
   'writeln',
-]);
+];
 
-const CLOBBERED_DOM_PREFIX_RE =
-  /^(?:on[a-z]|aria[A-Z]|create[A-Z]|get(?:Attribute|ClientRects|BoundingClientRect|Element|RootNode|Selection)|has(?:Attribute|ChildNodes|Focus|OwnProperty)|insert(?:Adjacent|Before)|querySelector|remove(?:Attribute|Child|EventListener)?$|replace(?:Child|Children|With)$|setAttribute|append(?:Child)?$)/;
+const CLOBBERED_DOM_EVENT_LIST = [
+  'abort',
+  'auxclick',
+  'beforeinput',
+  'beforematch',
+  'beforetoggle',
+  'blur',
+  'cancel',
+  'canplay',
+  'canplaythrough',
+  'change',
+  'click',
+  'close',
+  'contextlost',
+  'contextmenu',
+  'contextrestored',
+  'copy',
+  'cuechange',
+  'cut',
+  'dblclick',
+  'drag',
+  'dragend',
+  'dragenter',
+  'dragleave',
+  'dragover',
+  'dragstart',
+  'drop',
+  'durationchange',
+  'emptied',
+  'ended',
+  'error',
+  'focus',
+  'formdata',
+  'input',
+  'invalid',
+  'keydown',
+  'keypress',
+  'keyup',
+  'load',
+  'loadeddata',
+  'loadedmetadata',
+  'loadstart',
+  'mousedown',
+  'mouseenter',
+  'mouseleave',
+  'mousemove',
+  'mouseout',
+  'mouseover',
+  'mouseup',
+  'paste',
+  'pause',
+  'play',
+  'playing',
+  'progress',
+  'ratechange',
+  'readystatechange',
+  'reset',
+  'resize',
+  'scroll',
+  'scrollend',
+  'securitypolicyviolation',
+  'seeked',
+  'seeking',
+  'select',
+  'slotchange',
+  'stalled',
+  'submit',
+  'suspend',
+  'timeupdate',
+  'toggle',
+  'touchcancel',
+  'touchend',
+  'touchmove',
+  'touchstart',
+  'visibilitychange',
+  'volumechange',
+  'waiting',
+  'webkitanimationend',
+  'webkitanimationiteration',
+  'webkitanimationstart',
+  'webkittransitionend',
+  'wheel',
+];
+
+const CLOBBERED_DOM_NAMES = new Set(CLOBBERED_DOM_PROP_LIST);
+const CLOBBERED_DOM_EVENTS = new Set(CLOBBERED_DOM_EVENT_LIST);
 
 const isClobberedDomName = (val: string): boolean =>
-  CLOBBERED_DOM_NAMES.has(val) || CLOBBERED_DOM_PREFIX_RE.test(val);
+  CLOBBERED_DOM_NAMES.has(val) ||
+  (val.indexOf('on') === 0 && CLOBBERED_DOM_EVENTS.has(val.slice(2)));
 
-const NON_URI_ATTRS = new Set([
+const DEFAULT_URI_SAFE_ATTRS = new Set([
   'alt',
   'class',
   'for',
@@ -921,35 +1177,48 @@ const NON_URI_ATTRS = new Set([
   'xmlns',
 ]);
 
-const MEDIA_DATA_TAGS = new Set(['audio', 'image', 'img', 'source', 'track', 'video']);
-const SAFE_SCHEMES = new Set([
-  'cid',
-  'ftp',
-  'ftps',
-  'http',
-  'https',
-  'mailto',
-  'matrix',
-  'sms',
-  'tel',
-  'xmpp',
-]);
+const DEFAULT_DATA_URI_TAGS = new Set(['audio', 'image', 'img', 'source', 'track', 'video']);
+const DATA_URI_ATTRS = new Set(['href', 'src', 'xlink:href']);
 
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const MATHML_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
+const DEFAULT_ALLOWED_NAMESPACES = [HTML_NAMESPACE, SVG_NAMESPACE, MATHML_NAMESPACE];
+const SANITIZE_NAMED_PROPS_PREFIX = 'user-content-';
+
+const MUSTACHE_EXPR_RE = /\{\{[\w\W]*|^[\w\W]*\}\}/g;
+const ERB_EXPR_RE = /<%[\w\W]*|^[\w\W]*%>/g;
+const TMPLIT_EXPR_RE = /\$\{[\w\W]*/g;
 const DATA_ATTR_RE = /^data-[-\w.\u00B7-\uFFFF]+$/;
 const ARIA_ATTR_RE = /^aria-[-\w]+$/;
-const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
-const SAFE_MEDIA_DATA_RE =
-  /^data:(?:image\/(?:bmp|gif|jpe?g|png|tiff|webp|x-icon)|audio\/[-\w.+]+|video\/[-\w.+]+)[;,]/i;
+const CUSTOM_ELEMENT_RE = /^[a-z][.\w]*(-[.\w]+)+$/i;
+const EXTRA_ATTR_WHITESPACE_RE = /[\u00A0\u1680\u180E\u2000-\u2029\u205F\u3000]/;
+const IS_ALLOWED_URI_RE =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+const IS_SCRIPT_OR_DATA_RE = /^(?:\w+script|data):/i;
+const SAFE_FOR_XML_ATTR_RE =
+  /((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i;
+const LEGACY_CSS_BEHAVIOR_RE = /(?:^|[;{])\s*behavior\s*:/i;
 const CSS_URL_RE = /url\s*\(\s*(?:'([^']*)'|"([^"]*)"|([^)]*))\s*\)/gi;
 
-const stripWhitespaceAndControl = (input: string): string => {
+const stripAttrWhitespace = (input: string): string => {
   let out = '';
   for (let i = 0; i < input.length; i++) {
     const code = input.charCodeAt(i);
-    if (code <= 0x20 || /\s/.test(input[i])) continue;
+    if (code <= 0x20 || EXTRA_ATTR_WHITESPACE_RE.test(input[i])) continue;
     out += input[i];
   }
   return out;
+};
+
+const scrubTemplateExpressions = (input: string): string =>
+  input.replace(MUSTACHE_EXPR_RE, ' ').replace(ERB_EXPR_RE, ' ').replace(TMPLIT_EXPR_RE, ' ');
+
+const cloneRegExp = (re: RegExp): RegExp => new RegExp(re.source, re.flags);
+
+const testRegExp = (re: RegExp, input: string): boolean => {
+  re.lastIndex = 0;
+  return re.test(input);
 };
 
 const toLowerSet = (list: unknown): Set<string> => {
@@ -961,20 +1230,55 @@ const toLowerSet = (list: unknown): Set<string> => {
   return out;
 };
 
-type Namespace = 'html' | 'svg' | 'math';
+const recordToTruthyLowerSet = (
+  record: Record<string, boolean> | undefined,
+  fallback: Set<string>,
+): Set<string> => {
+  if (!record || typeof record !== 'object') return new Set(fallback);
+  const out = new Set<string>();
+  const keys = Object.keys(record);
+  for (let i = 0; i < keys.length; i++) {
+    if (record[keys[i]]) out.add(keys[i].toLowerCase());
+  }
+  return out;
+};
+
+const isBasicCustomElement = (lcTag: string): boolean =>
+  !RESERVED_CUSTOM_ELEMENT_NAMES.has(lcTag) && CUSTOM_ELEMENT_RE.test(lcTag);
+
+interface CustomElementPolicy {
+  tagNameCheck?: RegExp | ((tagName: string) => boolean);
+  attributeNameCheck?: RegExp | ((attributeName: string, tagName?: string) => boolean);
+  allowCustomizedBuiltInElements: boolean;
+}
 
 interface ResolvedPolicy {
   allowedTags: Set<string>;
+  forbidTags: Set<string>;
   explicitUserTags: Set<string>;
   forbidContents: Set<string>;
   allowedAttrs: Set<string>;
   forbidAttrs: Set<string>;
+  allowedNamespaces: Set<string>;
+  rootNamespace: string;
+  uriSafeAttrs: Set<string>;
+  dataUriTags: Set<string>;
+  htmlIntegrationPoints: Set<string>;
+  mathmlTextIntegrationPoints: Set<string>;
   allowDataAttr: boolean;
   allowAriaAttr: boolean;
+  allowUnknownProtocols: boolean;
+  allowSelfCloseInAttr: boolean;
+  safeForTemplates: boolean;
+  safeForXml: boolean;
   keepContent: boolean;
   allowText: boolean;
   sanitizeDom: boolean;
-  allowedUriRegexp?: RegExp;
+  sanitizeNamedProps: boolean;
+  allowedUriRegexp: RegExp;
+  extraTagCheck?: (tagName: string) => boolean;
+  extraAttrCheck?: (attributeName: string, tagName: string) => boolean;
+  customElementHandling: CustomElementPolicy;
 }
 
 const addAll = (target: Set<string>, items: Iterable<string>): void => {
@@ -983,111 +1287,232 @@ const addAll = (target: Set<string>, items: Iterable<string>): void => {
   }
 };
 
-const resolveProfileDefaults = (
-  profiles: DOMPurifyConfig['USE_PROFILES'],
-): { tags: Set<string>; attrs: Set<string> } => {
-  if (!profiles || typeof profiles !== 'object') {
-    return {
-      tags: new Set(DEFAULT_TAG_SET),
-      attrs: new Set(DEFAULT_ATTR_SET),
-    };
-  }
-  const tags = new Set<string>();
-  const attrs = new Set<string>();
-  if (profiles.html) {
-    addAll(tags, HTML_TAGS);
-    addAll(attrs, HTML_ATTRS);
-  }
-  if (profiles.svg) {
-    addAll(tags, SVG_TAGS);
-    addAll(attrs, SVG_ATTRS);
-    addAll(attrs, XML_ATTRS);
-  }
-  if (profiles.svgFilters) {
-    addAll(tags, SVG_FILTER_TAGS);
-    addAll(attrs, SVG_ATTRS);
-    addAll(attrs, XML_ATTRS);
-  }
-  if (profiles.mathMl) {
-    addAll(tags, MATHML_TAGS);
-    addAll(attrs, MATHML_ATTRS);
-    addAll(attrs, XML_ATTRS);
-  }
-  return { tags, attrs };
+const matchesTagCheck = (
+  check: CustomElementPolicy['tagNameCheck'],
+  tagOrIsValue: string,
+): boolean => {
+  if (check instanceof RegExp) return testRegExp(check, tagOrIsValue);
+  if (typeof check === 'function') return Boolean(check(tagOrIsValue));
+  return false;
+};
+
+const matchesAttrCheck = (
+  check: CustomElementPolicy['attributeNameCheck'],
+  lcAttr: string,
+  lcTag: string,
+): boolean => {
+  if (check instanceof RegExp) return testRegExp(check, lcAttr);
+  if (typeof check === 'function') return Boolean(check(lcAttr, lcTag));
+  return false;
 };
 
 const resolvePolicy = (config: DOMPurifyConfig): ResolvedPolicy => {
-  const hasCustomAllowedTags = Array.isArray(config.ALLOWED_TAGS);
+  const hasOwn = Object.prototype.hasOwnProperty;
   const keepContent = config.KEEP_CONTENT !== false;
-  const profileDefaults = resolveProfileDefaults(config.USE_PROFILES);
+  const safeForTemplates = Boolean(config.SAFE_FOR_TEMPLATES);
+  const safeForXml = config.SAFE_FOR_XML !== false;
+  const allowSelfCloseInAttr = config.ALLOW_SELF_CLOSE_IN_ATTR !== false;
+  const allowUnknownProtocols = Boolean(config.ALLOW_UNKNOWN_PROTOCOLS);
+  const sanitizeDom = config.SANITIZE_DOM !== false;
+  const sanitizeNamedProps = Boolean(config.SANITIZE_NAMED_PROPS);
 
-  const baseTags = hasCustomAllowedTags ? toLowerSet(config.ALLOWED_TAGS) : profileDefaults.tags;
-  const addTags = toLowerSet(config.ADD_TAGS);
-  addAll(baseTags, addTags);
+  const hasCustomAllowedTags =
+    hasOwn.call(config, 'ALLOWED_TAGS') && Array.isArray(config.ALLOWED_TAGS);
+  let baseTags = hasCustomAllowedTags ? toLowerSet(config.ALLOWED_TAGS) : new Set(DEFAULT_TAG_SET);
+  let baseAttrs =
+    hasOwn.call(config, 'ALLOWED_ATTR') && Array.isArray(config.ALLOWED_ATTR)
+      ? toLowerSet(config.ALLOWED_ATTR)
+      : new Set(DEFAULT_ATTR_SET);
+  let explicitUserTags = hasCustomAllowedTags ? toLowerSet(config.ALLOWED_TAGS) : new Set<string>();
 
-  const explicitUserTags = new Set<string>();
-  if (hasCustomAllowedTags) addAll(explicitUserTags, toLowerSet(config.ALLOWED_TAGS));
-  addAll(explicitUserTags, addTags);
+  if (hasOwn.call(config, 'USE_PROFILES') && config.USE_PROFILES) {
+    baseTags = new Set(['#text']);
+    baseAttrs = new Set<string>();
+    explicitUserTags = new Set<string>();
+    if (typeof config.USE_PROFILES === 'object') {
+      if (config.USE_PROFILES.html === true) {
+        addAll(baseTags, HTML_TAGS);
+        addAll(baseAttrs, HTML_ATTRS);
+      }
+      if (config.USE_PROFILES.svg === true) {
+        addAll(baseTags, SVG_TAGS);
+        addAll(baseAttrs, SVG_ATTRS);
+        addAll(baseAttrs, XML_ATTRS);
+      }
+      if (config.USE_PROFILES.svgFilters === true) {
+        addAll(baseTags, SVG_FILTER_TAGS);
+        addAll(baseAttrs, SVG_ATTRS);
+        addAll(baseAttrs, XML_ATTRS);
+      }
+      if (config.USE_PROFILES.mathMl === true) {
+        addAll(baseTags, MATHML_TAGS);
+        addAll(baseAttrs, MATHML_ATTRS);
+        addAll(baseAttrs, XML_ATTRS);
+      }
+    }
+  }
 
-  const forbidTags = toLowerSet(config.FORBID_TAGS);
+  let extraTagCheck: ResolvedPolicy['extraTagCheck'];
+  if (hasOwn.call(config, 'ADD_TAGS')) {
+    if (typeof config.ADD_TAGS === 'function') {
+      extraTagCheck = config.ADD_TAGS;
+    } else if (Array.isArray(config.ADD_TAGS)) {
+      const addTags = toLowerSet(config.ADD_TAGS);
+      addAll(baseTags, addTags);
+      addAll(explicitUserTags, addTags);
+    }
+  }
+
+  let extraAttrCheck: ResolvedPolicy['extraAttrCheck'];
+  if (hasOwn.call(config, 'ADD_ATTR')) {
+    if (typeof config.ADD_ATTR === 'function') {
+      extraAttrCheck = config.ADD_ATTR;
+    } else if (Array.isArray(config.ADD_ATTR)) {
+      addAll(baseAttrs, toLowerSet(config.ADD_ATTR));
+    }
+  }
+
+  const forbidTags =
+    hasOwn.call(config, 'FORBID_TAGS') && Array.isArray(config.FORBID_TAGS)
+      ? toLowerSet(config.FORBID_TAGS)
+      : new Set<string>();
   for (const t of forbidTags) {
     baseTags.delete(t);
     explicitUserTags.delete(t);
   }
 
-  const forbidContents = Array.isArray(config.FORBID_CONTENTS)
-    ? toLowerSet(config.FORBID_CONTENTS)
-    : new Set(DEFAULT_FORBID_CONTENTS);
+  if (keepContent) {
+    baseTags.add('#text');
+  }
+  if (config.WHOLE_DOCUMENT) {
+    addAll(baseTags, ['html', 'head', 'body']);
+  }
+  if (baseTags.has('table')) {
+    baseTags.add('tbody');
+    forbidTags.delete('tbody');
+  }
 
-  const baseAttrs = Array.isArray(config.ALLOWED_ATTR)
-    ? toLowerSet(config.ALLOWED_ATTR)
-    : profileDefaults.attrs;
-  const addAttrs = toLowerSet(config.ADD_ATTR);
-  addAll(baseAttrs, addAttrs);
-  const forbidAttrs = toLowerSet(config.FORBID_ATTR);
+  const forbidAttrs =
+    hasOwn.call(config, 'FORBID_ATTR') && Array.isArray(config.FORBID_ATTR)
+      ? toLowerSet(config.FORBID_ATTR)
+      : new Set<string>();
   for (const a of forbidAttrs) {
     baseAttrs.delete(a);
   }
 
+  const forbidContents =
+    hasOwn.call(config, 'FORBID_CONTENTS') && Array.isArray(config.FORBID_CONTENTS)
+      ? toLowerSet(config.FORBID_CONTENTS)
+      : new Set(DEFAULT_FORBID_CONTENTS);
+  if (hasOwn.call(config, 'ADD_FORBID_CONTENTS') && Array.isArray(config.ADD_FORBID_CONTENTS)) {
+    addAll(forbidContents, toLowerSet(config.ADD_FORBID_CONTENTS));
+  }
+
+  const allowedNamespaces =
+    hasOwn.call(config, 'ALLOWED_NAMESPACES') && Array.isArray(config.ALLOWED_NAMESPACES)
+      ? new Set(config.ALLOWED_NAMESPACES.filter((ns): ns is string => typeof ns === 'string'))
+      : new Set(DEFAULT_ALLOWED_NAMESPACES);
+
+  const uriSafeAttrs = new Set(DEFAULT_URI_SAFE_ATTRS);
+  if (hasOwn.call(config, 'ADD_URI_SAFE_ATTR') && Array.isArray(config.ADD_URI_SAFE_ATTR)) {
+    addAll(uriSafeAttrs, toLowerSet(config.ADD_URI_SAFE_ATTR));
+  }
+
+  const dataUriTags = new Set(DEFAULT_DATA_URI_TAGS);
+  if (hasOwn.call(config, 'ADD_DATA_URI_TAGS') && Array.isArray(config.ADD_DATA_URI_TAGS)) {
+    addAll(dataUriTags, toLowerSet(config.ADD_DATA_URI_TAGS));
+  }
+
+  const customCfg =
+    hasOwn.call(config, 'CUSTOM_ELEMENT_HANDLING') &&
+    config.CUSTOM_ELEMENT_HANDLING &&
+    typeof config.CUSTOM_ELEMENT_HANDLING === 'object'
+      ? config.CUSTOM_ELEMENT_HANDLING
+      : undefined;
+  const customElementHandling: CustomElementPolicy = {
+    tagNameCheck:
+      customCfg?.tagNameCheck instanceof RegExp
+        ? cloneRegExp(customCfg.tagNameCheck)
+        : typeof customCfg?.tagNameCheck === 'function'
+          ? customCfg.tagNameCheck
+          : undefined,
+    attributeNameCheck:
+      customCfg?.attributeNameCheck instanceof RegExp
+        ? cloneRegExp(customCfg.attributeNameCheck)
+        : typeof customCfg?.attributeNameCheck === 'function'
+          ? customCfg.attributeNameCheck
+          : undefined,
+    allowCustomizedBuiltInElements: Boolean(customCfg?.allowCustomizedBuiltInElements),
+  };
+
   return {
     allowedTags: baseTags,
+    forbidTags,
     explicitUserTags,
     forbidContents,
     allowedAttrs: baseAttrs,
     forbidAttrs,
-    allowDataAttr: config.ALLOW_DATA_ATTR !== false,
+    allowedNamespaces,
+    rootNamespace: typeof config.NAMESPACE === 'string' ? config.NAMESPACE : HTML_NAMESPACE,
+    uriSafeAttrs,
+    dataUriTags,
+    htmlIntegrationPoints: hasOwn.call(config, 'HTML_INTEGRATION_POINTS')
+      ? recordToTruthyLowerSet(config.HTML_INTEGRATION_POINTS, DEFAULT_HTML_INTEGRATION_POINTS)
+      : new Set(DEFAULT_HTML_INTEGRATION_POINTS),
+    mathmlTextIntegrationPoints: hasOwn.call(config, 'MATHML_TEXT_INTEGRATION_POINTS')
+      ? recordToTruthyLowerSet(
+          config.MATHML_TEXT_INTEGRATION_POINTS,
+          DEFAULT_MATHML_TEXT_INTEGRATION_POINTS,
+        )
+      : new Set(DEFAULT_MATHML_TEXT_INTEGRATION_POINTS),
+    allowDataAttr: safeForTemplates ? false : config.ALLOW_DATA_ATTR !== false,
     allowAriaAttr: config.ALLOW_ARIA_ATTR !== false,
+    allowUnknownProtocols,
+    allowSelfCloseInAttr,
+    safeForTemplates,
+    safeForXml,
     keepContent,
-    allowText:
-      (!hasCustomAllowedTags || keepContent || baseTags.has('#text')) && !forbidTags.has('#text'),
-    sanitizeDom: config.SANITIZE_DOM !== false,
+    allowText: baseTags.has('#text') && !forbidTags.has('#text'),
+    sanitizeDom,
+    sanitizeNamedProps,
     allowedUriRegexp:
-      config.ALLOWED_URI_REGEXP instanceof RegExp ? config.ALLOWED_URI_REGEXP : undefined,
+      config.ALLOWED_URI_REGEXP instanceof RegExp
+        ? cloneRegExp(config.ALLOWED_URI_REGEXP)
+        : cloneRegExp(IS_ALLOWED_URI_RE),
+    extraTagCheck,
+    extraAttrCheck,
+    customElementHandling,
   };
 };
 
-const isAllowedMediaDataUri = (compact: string, lcTag: string): boolean =>
-  MEDIA_DATA_TAGS.has(lcTag) && SAFE_MEDIA_DATA_RE.test(compact);
-
-const isAllowedUriValue = (rawValue: string, lcTag: string, customRe?: RegExp): boolean => {
-  const compact = stripWhitespaceAndControl(rawValue);
-  if (!compact) return true;
-  if (isAllowedMediaDataUri(compact, lcTag)) return true;
-  if (customRe) return customRe.test(compact);
-
-  const match = SCHEME_RE.exec(compact);
-  if (!match) return true;
-
-  const scheme = match[1].toLowerCase();
-  return SAFE_SCHEMES.has(scheme);
+const isAllowedUriAttrValue = (
+  value: string,
+  lcTag: string,
+  lcAttr: string,
+  policy: ResolvedPolicy,
+): boolean => {
+  const stripped = stripAttrWhitespace(value);
+  if (testRegExp(policy.allowedUriRegexp, stripped)) return true;
+  if (
+    DATA_URI_ATTRS.has(lcAttr) &&
+    lcTag !== 'script' &&
+    value.indexOf('data:') === 0 &&
+    policy.dataUriTags.has(lcTag)
+  ) {
+    return true;
+  }
+  if (policy.allowUnknownProtocols && !testRegExp(IS_SCRIPT_OR_DATA_RE, stripped)) {
+    return true;
+  }
+  return !value;
 };
 
-const isAllowedStyleValue = (rawStyle: string, customRe?: RegExp): boolean => {
+const isAllowedStyleValue = (rawStyle: string, policy: ResolvedPolicy): boolean => {
   const lower = rawStyle.toLowerCase();
   if (
     lower.indexOf('@import') !== -1 ||
     lower.indexOf('-moz-binding') !== -1 ||
-    lower.indexOf('behavior:') !== -1 ||
+    LEGACY_CSS_BEHAVIOR_RE.test(rawStyle) ||
     /\bexpression\s*\(/i.test(rawStyle)
   ) {
     return false;
@@ -1095,8 +1520,9 @@ const isAllowedStyleValue = (rawStyle: string, customRe?: RegExp): boolean => {
   CSS_URL_RE.lastIndex = 0;
   let match = CSS_URL_RE.exec(rawStyle);
   while (match !== null) {
-    const innerUrl = match[1] ?? match[2] ?? match[3] ?? '';
-    if (!isAllowedUriValue(innerUrl, 'div', customRe)) {
+    const innerUrl = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    const isSafeDataImage = /^data:image\//i.test(innerUrl);
+    if (!isSafeDataImage && !isAllowedUriAttrValue(innerUrl, 'div', 'href', policy)) {
       return false;
     }
     match = CSS_URL_RE.exec(rawStyle);
@@ -1172,37 +1598,116 @@ const pushNode = (list: DOMNode[], node: DOMNode): void => {
   list.push(node);
 };
 
-const resolveChildNamespace = (
-  parentNs: Namespace,
+const resolveParsedChildNamespace = (
+  parentNs: string,
   parentTag: string,
   lcTag: string,
-): Namespace | null => {
-  if (parentNs === 'html') {
-    if (lcTag === 'svg') return 'svg';
-    if (lcTag === 'math') return 'math';
-    return 'html';
+): string => {
+  if (parentNs === HTML_NAMESPACE) {
+    if (lcTag === 'svg') return SVG_NAMESPACE;
+    if (lcTag === 'math') return MATHML_NAMESPACE;
+    return HTML_NAMESPACE;
   }
-  if (parentNs === 'svg') {
-    if (HTML_INTEGRATION_POINTS.has(parentTag)) {
-      if (lcTag === 'svg') return 'svg';
-      if (lcTag === 'math') return 'math';
-      return 'html';
+  if (parentNs === SVG_NAMESPACE) {
+    if (HTML5_SVG_INTEGRATION_POINTS.has(parentTag)) {
+      if (lcTag === 'svg') return SVG_NAMESPACE;
+      if (lcTag === 'math') return MATHML_NAMESPACE;
+      return HTML_NAMESPACE;
     }
-    return ALL_SVG_TAG_SET.has(lcTag) ? 'svg' : null;
+    return SVG_NAMESPACE;
   }
-  if (parentTag === 'annotation-xml' || MATHML_TEXT_INTEGRATION_POINTS.has(parentTag)) {
-    if (lcTag === 'svg') return 'svg';
-    if (lcTag === 'math') return 'math';
-    if (ALL_MATHML_TAG_SET.has(lcTag)) return 'math';
-    return 'html';
+  if (parentNs === MATHML_NAMESPACE) {
+    if (parentTag === 'annotation-xml' || DEFAULT_MATHML_TEXT_INTEGRATION_POINTS.has(parentTag)) {
+      if (lcTag === 'svg') return SVG_NAMESPACE;
+      if (lcTag === 'math' || ALL_MATHML_TAG_SET.has(lcTag)) return MATHML_NAMESPACE;
+      return HTML_NAMESPACE;
+    }
+    return MATHML_NAMESPACE;
   }
-  return ALL_MATHML_TAG_SET.has(lcTag) ? 'math' : null;
+  return parentNs;
+};
+
+const isValidNamespace = (
+  elemNs: string,
+  parentNs: string,
+  parentTag: string,
+  lcTag: string,
+  policy: ResolvedPolicy,
+): boolean => {
+  if (!policy.allowedNamespaces.has(elemNs)) return false;
+
+  if (elemNs === SVG_NAMESPACE) {
+    if (parentNs === HTML_NAMESPACE) return lcTag === 'svg';
+    if (parentNs === MATHML_NAMESPACE) {
+      return (
+        lcTag === 'svg' &&
+        (parentTag === 'annotation-xml' || policy.mathmlTextIntegrationPoints.has(parentTag))
+      );
+    }
+    return ALL_SVG_TAG_SET.has(lcTag);
+  }
+
+  if (elemNs === MATHML_NAMESPACE) {
+    if (parentNs === HTML_NAMESPACE) return lcTag === 'math';
+    if (parentNs === SVG_NAMESPACE) {
+      return lcTag === 'math' && policy.htmlIntegrationPoints.has(parentTag);
+    }
+    return ALL_MATHML_TAG_SET.has(lcTag);
+  }
+
+  if (elemNs === HTML_NAMESPACE) {
+    if (parentNs === SVG_NAMESPACE && !policy.htmlIntegrationPoints.has(parentTag)) {
+      return false;
+    }
+    if (parentNs === MATHML_NAMESPACE && !policy.mathmlTextIntegrationPoints.has(parentTag)) {
+      return false;
+    }
+    if (
+      !policy.explicitUserTags.has(lcTag) &&
+      (SVG_ONLY_DEFAULT_TAGS.has(lcTag) || MATHML_ONLY_DEFAULT_TAGS.has(lcTag))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  return false;
+};
+
+const isTagPermitted = (lcTag: string, policy: ResolvedPolicy): boolean => {
+  if (policy.forbidTags.has(lcTag)) return false;
+  if (policy.allowedTags.has(lcTag)) return true;
+  if (policy.extraTagCheck?.(lcTag)) return true;
+  if (
+    isBasicCustomElement(lcTag) &&
+    matchesTagCheck(policy.customElementHandling.tagNameCheck, lcTag)
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const normalizePreformattedChildren = (
+  rawChildren: DOMNode[],
+  elemNs: string,
+  lcTag: string,
+): DOMNode[] => {
+  if (elemNs !== HTML_NAMESPACE || !PRE_NEWLINE_STRIP_TAGS.has(lcTag) || rawChildren.length === 0) {
+    return rawChildren;
+  }
+  const first = rawChildren[0];
+  if (first.type !== 'text') return rawChildren;
+  const data = (first as Text).data;
+  if (data.charCodeAt(0) !== 0x0a) return rawChildren;
+  const restData = data.slice(1);
+  if (!restData) return rawChildren.slice(1);
+  return [new Text(restData), ...rawChildren.slice(1)];
 };
 
 const sanitizeNodeList = (
   nodes: DOMNode[],
   policy: ResolvedPolicy,
-  ns: Namespace,
+  parentNs: string,
   parentTag: string,
 ): DOMNode[] => {
   const result: DOMNode[] = [];
@@ -1210,7 +1715,12 @@ const sanitizeNodeList = (
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
     if (node.type === 'text') {
-      if (policy.allowText) pushNode(result, node);
+      if (!policy.allowText) continue;
+      let textData = (node as Text).data;
+      if (policy.safeForTemplates) {
+        textData = scrubTemplateExpressions(textData);
+      }
+      pushNode(result, new Text(textData));
       continue;
     }
 
@@ -1220,23 +1730,16 @@ const sanitizeNodeList = (
 
     const el = node as Element;
     const lcTag = el.name.toLowerCase();
-    const elemNs = resolveChildNamespace(ns, parentTag, lcTag);
+    const elemNs = resolveParsedChildNamespace(parentNs, parentTag, lcTag);
+    const preparedChildren = normalizePreformattedChildren(
+      (el.children || []) as DOMNode[],
+      elemNs,
+      lcTag,
+    );
 
-    if (elemNs === null) {
-      continue;
-    }
-
-    if (
-      elemNs === 'html' &&
-      !policy.explicitUserTags.has(lcTag) &&
-      (SVG_ONLY_DEFAULT_TAGS.has(lcTag) || MATHML_ONLY_DEFAULT_TAGS.has(lcTag))
-    ) {
-      continue;
-    }
-
-    if (!policy.allowedTags.has(lcTag)) {
+    if (!isTagPermitted(lcTag, policy)) {
       if (policy.keepContent && !policy.forbidContents.has(lcTag)) {
-        const unwrapped = sanitizeNodeList(el.children as DOMNode[], policy, elemNs, lcTag);
+        const unwrapped = sanitizeNodeList(preparedChildren, policy, elemNs, lcTag);
         for (let j = 0; j < unwrapped.length; j++) {
           pushNode(result, unwrapped[j]);
         }
@@ -1244,7 +1747,11 @@ const sanitizeNodeList = (
       continue;
     }
 
-    const canonicalTag = elemNs === 'svg' ? (SVG_CAMEL_TAGS.get(lcTag) ?? lcTag) : lcTag;
+    if (!isValidNamespace(elemNs, parentNs, parentTag, lcTag, policy)) {
+      continue;
+    }
+
+    const canonicalTag = elemNs === SVG_NAMESPACE ? (SVG_CAMEL_TAGS.get(lcTag) ?? lcTag) : lcTag;
 
     const cleanAttribs: Record<string, string> = {};
     const rawAttribs = el.attribs || {};
@@ -1257,7 +1764,30 @@ const sanitizeNodeList = (
         continue;
       }
 
-      const value = rawAttribs[rawName];
+      const rawValue = rawAttribs[rawName];
+      let value = rawName === 'value' ? rawValue : rawValue.trim();
+
+      if (
+        policy.sanitizeNamedProps &&
+        (lcAttr === 'id' || lcAttr === 'name') &&
+        value.indexOf(SANITIZE_NAMED_PROPS_PREFIX) !== 0
+      ) {
+        value = SANITIZE_NAMED_PROPS_PREFIX + value;
+      }
+
+      if (policy.safeForXml && SAFE_FOR_XML_ATTR_RE.test(value)) {
+        continue;
+      }
+      if (lcAttr === 'attributename' && value.indexOf('href') !== -1) {
+        continue;
+      }
+      if (!policy.allowSelfCloseInAttr && /\/>/i.test(value)) {
+        continue;
+      }
+      if (policy.safeForTemplates) {
+        value = scrubTemplateExpressions(value);
+      }
+
       if (
         policy.sanitizeDom &&
         (lcAttr === 'id' || lcAttr === 'name') &&
@@ -1266,41 +1796,52 @@ const sanitizeNodeList = (
         continue;
       }
 
-      const isAllowed =
-        policy.allowedAttrs.has(lcAttr) ||
-        (policy.allowDataAttr && DATA_ATTR_RE.test(lcAttr)) ||
-        (policy.allowAriaAttr && ARIA_ATTR_RE.test(lcAttr));
-      if (!isAllowed) continue;
+      const isDataAttr = policy.allowDataAttr && DATA_ATTR_RE.test(lcAttr);
+      const isAriaAttr = policy.allowAriaAttr && ARIA_ATTR_RE.test(lcAttr);
+      const isNamePermitted =
+        policy.allowedAttrs.has(lcAttr) || Boolean(policy.extraAttrCheck?.(lcAttr, lcTag));
 
-      if (lcAttr === 'style') {
-        if (!isAllowedStyleValue(value, policy.allowedUriRegexp)) continue;
-      } else if (lcAttr === 'srcset') {
-        const candidates = value.split(',');
-        let allSafe = true;
-        for (let c = 0; c < candidates.length; c++) {
-          const urlPart = candidates[c].trim().split(/\s+/)[0] || '';
-          if (!isAllowedUriValue(urlPart, lcTag, policy.allowedUriRegexp)) {
-            allSafe = false;
-            break;
+      if (!isDataAttr && !isAriaAttr) {
+        const isCustomElemAttr =
+          (isBasicCustomElement(lcTag) &&
+            matchesTagCheck(policy.customElementHandling.tagNameCheck, lcTag) &&
+            matchesAttrCheck(policy.customElementHandling.attributeNameCheck, lcAttr, lcTag)) ||
+          (lcAttr === 'is' &&
+            policy.customElementHandling.allowCustomizedBuiltInElements &&
+            matchesTagCheck(policy.customElementHandling.tagNameCheck, value));
+
+        if (!isNamePermitted && !isCustomElemAttr) {
+          continue;
+        }
+
+        if (lcAttr === 'style') {
+          if (!isAllowedStyleValue(value, policy)) continue;
+        } else if (!policy.uriSafeAttrs.has(lcAttr)) {
+          if (lcAttr === 'srcset') {
+            const candidates = value.split(',');
+            let allSafe = true;
+            for (let c = 0; c < candidates.length; c++) {
+              const urlPart = candidates[c].trim().split(/\s+/)[0] || '';
+              if (!isAllowedUriAttrValue(urlPart, lcTag, 'srcset', policy)) {
+                allSafe = false;
+                break;
+              }
+            }
+            if (!allSafe) continue;
+          } else if (!isAllowedUriAttrValue(value, lcTag, lcAttr, policy)) {
+            continue;
           }
         }
-        if (!allSafe) continue;
-      } else if (
-        !NON_URI_ATTRS.has(lcAttr) &&
-        !DATA_ATTR_RE.test(lcAttr) &&
-        !ARIA_ATTR_RE.test(lcAttr) &&
-        !isAllowedUriValue(value, lcTag, policy.allowedUriRegexp)
-      ) {
-        continue;
       }
 
-      const outAttrName = elemNs === 'svg' ? (SVG_CAMEL_ATTRS.get(lcAttr) ?? lcAttr) : lcAttr;
+      const outAttrName =
+        elemNs === SVG_NAMESPACE ? (SVG_CAMEL_ATTRS.get(lcAttr) ?? lcAttr) : lcAttr;
       cleanAttribs[outAttrName] = value;
     }
 
     const rawChildren = VOID_TAGS.has(lcTag)
       ? []
-      : sanitizeNodeList((el.children || []) as DOMNode[], policy, elemNs, lcTag);
+      : sanitizeNodeList(preparedChildren, policy, elemNs, lcTag);
     const cleanEl = new Element(canonicalTag, cleanAttribs, []);
     cleanEl.children =
       canonicalTag === 'table'
@@ -1320,7 +1861,8 @@ const sanitizeNodeList = (
  */
 export const sanitizeHtmlToDomForSSR = (htmlString: string, config: DOMPurifyConfig): DOMNode[] => {
   if (!htmlString) return [];
-  const parsed = htmlToDOM(htmlString, { lowerCaseAttributeNames: false }) as DOMNode[];
+  const normalizedHtml = htmlString.replace(/\r\n?/g, '\n');
+  const parsed = htmlToDOM(normalizedHtml, { lowerCaseAttributeNames: false }) as DOMNode[];
   const policy = resolvePolicy(config);
-  return linkSiblings(sanitizeNodeList(parsed, policy, 'html', 'template'), null);
+  return linkSiblings(sanitizeNodeList(parsed, policy, policy.rootNamespace, 'template'), null);
 };

@@ -247,15 +247,131 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
       const ssr3 = renderToStaticMarkup(<XMarkdown content={html3} dompurifyConfig={cfg3} />);
       expect(ssr3).toBe('<div class="x-markdown"><div>ok</div></div>');
 
-      // 4. ALLOWED_URI_REGEXP still preserves media data URI exception
+      // 4. ALLOWED_URI_REGEXP still preserves media data URI exception (including stateful /g regex without mutating caller)
+      const statefulHttpsRe = /^https:/g;
       const html4 =
-        '<div><img src="data:image/png;base64,AAAA" /><a href="http://plain.example">x</a></div>';
-      const cfg4 = { ALLOWED_URI_REGEXP: /^https:/ };
+        '<div><img src="data:image/avif;base64,AAAA" /><a href="https://a.example">1</a><a href="https://b.example">2</a><a href="http://plain.example">x</a></div>';
+      const cfg4 = { ALLOWED_URI_REGEXP: statefulHttpsRe };
       const ssr4 = renderToStaticMarkup(<XMarkdown content={html4} dompurifyConfig={cfg4} />);
-      expect(ssr4).toContain('data:image/png;base64,AAAA');
+      expect(ssr4).toContain('data:image/avif;base64,AAAA');
+      expect(ssr4).toContain('https://a.example');
+      expect(ssr4).toContain('https://b.example');
       expect(ssr4).not.toContain('http://plain.example');
+      expect(statefulHttpsRe.lastIndex).toBe(0);
     } finally {
       (DOMPurify as unknown as { sanitize?: unknown }).sanitize = originalSanitize;
+    }
+  });
+
+  it('hydrates cleanly across SAFE_FOR_TEMPLATES, SANITIZE_NAMED_PROPS, ALLOWED_NAMESPACES, USE_PROFILES precedence, ADD_FORBID_CONTENTS, SVG title, pre/textarea leading newlines, callto/unknown protocols, and scroll-behavior', () => {
+    // 1. SAFE_FOR_TEMPLATES strips template expressions and data-* attributes
+    const t1 = assertCleanHydration({
+      content: `<span data-a="b" title="hi {{user}} end">{{name}} and <% code %> and \${expr}</span>`,
+      dompurifyConfig: { SAFE_FOR_TEMPLATES: true },
+    });
+    expect(t1.serverHtml).not.toContain('data-a');
+    expect(t1.serverHtml).not.toContain('{{');
+    expect(t1.hydratedHtml).toBe(t1.preHydrateDomHtml);
+
+    // 2. SANITIZE_NAMED_PROPS prefixes id and name with user-content-
+    const t2 = assertCleanHydration({
+      content: '<span id="abc" name="cookie">named</span>',
+      dompurifyConfig: { SANITIZE_NAMED_PROPS: true },
+    });
+    expect(t2.serverHtml).toContain('id="user-content-abc"');
+    expect(t2.serverHtml).toContain('name="user-content-cookie"');
+    expect(t2.hydratedHtml).toBe(t2.preHydrateDomHtml);
+
+    // 3. ALLOWED_NAMESPACES restricts disallowed namespaces
+    const t3 = assertCleanHydration({
+      content: '<div><svg><circle r="1"></circle></svg><p>html-only</p></div>',
+      dompurifyConfig: { ALLOWED_NAMESPACES: ['http://www.w3.org/1999/xhtml'] },
+    });
+    expect(t3.serverHtml).not.toContain('<svg');
+    expect(t3.hydratedHtml).toBe(t3.preHydrateDomHtml);
+
+    // 4. Legitimate id/name like "one", "once", "online" are preserved while clobbering "cookie" is stripped
+    const t4 = assertCleanHydration({
+      content:
+        '<div><h2 id="one">One</h2><input name="once" /><a id="online" href="#one">Jump</a><a id="cookie" href="https://x.ant.design">x</a></div>',
+    });
+    expect(t4.serverHtml).toContain('id="one"');
+    expect(t4.serverHtml).toContain('name="once"');
+    expect(t4.serverHtml).toContain('id="online"');
+    expect(t4.serverHtml).not.toContain('id="cookie"');
+    expect(t4.hydratedHtml).toBe(t4.preHydrateDomHtml);
+
+    // 5. USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR
+    const t5 = assertCleanHydration({
+      content:
+        '<div><svg><circle r="2"></circle></svg><img src="https://x.ant.design/a.png" width="10" /></div>',
+      dompurifyConfig: {
+        USE_PROFILES: { html: true },
+        ALLOWED_TAGS: ['div', 'svg', 'circle', 'img'],
+        ALLOWED_ATTR: [],
+      },
+    });
+    expect(t5.serverHtml).not.toContain('<svg');
+    expect(t5.serverHtml).toContain('width="10"');
+    expect(t5.hydratedHtml).toBe(t5.preHydrateDomHtml);
+
+    // 6. ADD_FORBID_CONTENTS drops subtree of forbidden tag
+    const t6 = assertCleanHydration({
+      content: '<div><span>hidden</span>visible</div>',
+      dompurifyConfig: { FORBID_TAGS: ['span'], ADD_FORBID_CONTENTS: ['span'] },
+    });
+    expect(t6.serverHtml).not.toContain('hidden');
+    expect(t6.hydratedHtml).toBe(t6.preHydrateDomHtml);
+
+    // 7. SVG <title>, callto:, ALLOW_UNKNOWN_PROTOCOLS, and scroll-behavior
+    const t7 = assertCleanHydration({
+      content: [
+        '<div>',
+        '<svg><title>Accessible chart</title><path d="M0 0"></path></svg>',
+        '<a href="callto:12345">Call</a>',
+        '<a href="myapp://open">Open</a>',
+        '<div style="color: red; overflow: auto; scroll-behavior: smooth; overscroll-behavior: contain">scroll</div>',
+        '</div>',
+      ].join(''),
+      dompurifyConfig: { ALLOW_UNKNOWN_PROTOCOLS: true },
+    });
+    expect(t7.serverHtml).toContain('<title>Accessible chart</title>');
+    expect(t7.serverHtml).toContain('href="callto:12345"');
+    expect(t7.serverHtml).toContain('href="myapp://open"');
+    expect(t7.serverHtml).toContain('scroll-behavior:smooth');
+    expect(t7.hydratedHtml).toBe(t7.preHydrateDomHtml);
+
+    // 8. <pre> and <textarea> leading newline stripping matches spec-compliant HTML5 parser (JSDOM)
+    // (Jest's happy-dom omits the WHATWG pre/textarea leading-LF rule in its own DOMParser, so verify against JSDOM's spec-compliant HTML5 parser + DOMPurify)
+    const jsdomWin = new JSDOM('<!DOCTYPE html>').window;
+    const jsdomPurify = DOMPurify(jsdomWin as unknown as Parameters<typeof DOMPurify>[0]);
+    const preCases: Array<{ raw: string; preText: string; textareaText: string }> = [
+      {
+        raw: '<div><pre>\nfirst line\nsecond line</pre><pre>\r\ncrlf line</pre><textarea>\ninitial</textarea></div>',
+        preText: 'first line\nsecond line',
+        textareaText: 'initial',
+      },
+      {
+        raw: '<pre>\n\ndouble newline</pre>\n\n<textarea>\n\ndouble textarea</textarea>',
+        preText: '\ndouble newline',
+        textareaText: '\ndouble textarea',
+      },
+    ];
+    const originalSanitize = DOMPurify.sanitize;
+    try {
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
+      for (const { raw, preText, textareaText } of preCases) {
+        const ssrStatic = renderToStaticMarkup(<XMarkdown content={raw} />);
+        const ssrDoc = new JSDOM(ssrStatic).window.document;
+        expect(ssrDoc.querySelector('pre')?.textContent).toBe(preText);
+        expect(ssrDoc.querySelector('textarea')?.textContent).toBe(textareaText);
+      }
+      const singleNewlineSsr = renderToStaticMarkup(<XMarkdown content={preCases[0].raw} />);
+      expect(singleNewlineSsr).toBe(
+        `<div class="x-markdown">${jsdomPurify.sanitize(preCases[0].raw, { ADD_ATTR: ['target', 'rel'] })}</div>`,
+      );
+    } finally {
+      (DOMPurify as unknown as { sanitize: typeof originalSanitize }).sanitize = originalSanitize;
     }
   });
 });
