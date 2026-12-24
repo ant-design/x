@@ -95,10 +95,10 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(html).toContain('const x: number = 1;');
   });
 
-  it('filters disallowed elements, event attributes, and non-allowlisted URI schemes in Node SSR', () => {
+  it('filters disallowed elements, event attributes, non-allowlisted URI schemes, and handles deep nesting without stack overflow in Node SSR', () => {
     const input = [
+      '<style>.pre-body-dropped { opacity: 0; }</style>',
       'Safe text',
-      '<style>.hidden { opacity: 0; }</style>',
       '<iframe src="https://example.com/frame"></iframe>',
       '<img src="https://example.com/a.png" onload="noop" />',
       '<img src="data:image/png;base64,AAAA" />',
@@ -108,14 +108,13 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
       '<a href="customscheme:blocked">link1</a>',
       '<a href="https://x.ant.design">link2</a>',
       '<svg><title>Accessible SVG</title><foreignObject><div>dropped</div></foreignObject><path d="M0 0" /></svg>',
-      '<span style="color: red; background: url(customscheme:blocked)">styled1</span>',
+      '<span style="background: url(blob:https://example.com/1); color: red">styled1</span>',
       '<span style="background-image: url(https://example.com/bg.png); grid-template-columns: minmax(10px, 1fr); scroll-behavior: smooth">styled2</span>',
     ].join('\n');
 
     const html = renderToStaticMarkup(<XMarkdown content={input} />);
     expect(html).toContain('Safe text');
-    expect(html).not.toContain('<style');
-    expect(html).not.toContain('opacity: 0');
+    expect(html).not.toContain('pre-body-dropped');
     expect(html).not.toContain('<iframe');
     expect(html).not.toContain('onload');
     expect(html).toContain('data:image/png;base64,AAAA');
@@ -128,8 +127,14 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(html).toContain('<title>Accessible SVG</title>');
     expect(html).not.toContain('foreignObject');
     expect(html).not.toContain('dropped');
+    expect(html).toContain('blob:https://example.com/1');
     expect(html).toContain('https://example.com/bg.png');
     expect(html).toContain('minmax(10px, 1fr)');
     expect(html).toContain('scroll-behavior:smooth');
+
+    // Deeply nested HTML (4096 levels) must not cause Maximum call stack size exceeded
+    const deepHtml = `${'<div>'.repeat(4096)}deep-safe-leaf${'</div>'.repeat(4096)}`;
+    const deepOut = renderToStaticMarkup(<XMarkdown content={deepHtml} />);
+    expect(deepOut).toContain('deep-safe-leaf');
   });
 });

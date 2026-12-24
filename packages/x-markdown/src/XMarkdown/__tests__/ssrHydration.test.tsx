@@ -341,8 +341,7 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
     expect(t7.serverHtml).toContain('scroll-behavior:smooth');
     expect(t7.hydratedHtml).toBe(t7.preHydrateDomHtml);
 
-    // 8. <pre> and <textarea> leading newline stripping matches spec-compliant HTML5 parser (JSDOM)
-    // (Jest's happy-dom omits the WHATWG pre/textarea leading-LF rule in its own DOMParser, so verify against JSDOM's spec-compliant HTML5 parser + DOMPurify)
+    // 8. <pre> and <textarea> leading newline stripping matches double browser HTML5 parse (DOMPurify + <template>)
     const jsdomWin = new JSDOM('<!DOCTYPE html>').window;
     const jsdomPurify = DOMPurify(jsdomWin as unknown as Parameters<typeof DOMPurify>[0]);
     const preCases: Array<{ raw: string; preText: string; textareaText: string }> = [
@@ -353,8 +352,13 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
       },
       {
         raw: '<pre>\n\ndouble newline</pre>\n\n<textarea>\n\ndouble textarea</textarea>',
-        preText: '\ndouble newline',
-        textareaText: '\ndouble textarea',
+        preText: 'double newline',
+        textareaText: 'double textarea',
+      },
+      {
+        raw: '<pre>\n\n\ntriple newline</pre>\n\n<textarea>\n\n\ntriple textarea</textarea>',
+        preText: '\ntriple newline',
+        textareaText: '\ntriple textarea',
       },
     ];
     const originalSanitize = DOMPurify.sanitize;
@@ -373,5 +377,51 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
     } finally {
       (DOMPurify as unknown as { sanitize: typeof originalSanitize }).sanitize = originalSanitize;
     }
+
+    // 9. Split SAFE_FOR_TEMPLATES across comments, duplicate case-different attrs, VALUE whitespace, SVG-only component name in HTML, leading comment + heading, body style/template/slot, colgroup, and HTML <image> alias
+    const splitTemplateRaw = '<div>{<!--note-->{name}<!--note-->}</div>';
+    try {
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
+      const splitSsr = renderToStaticMarkup(
+        <XMarkdown content={splitTemplateRaw} dompurifyConfig={{ SAFE_FOR_TEMPLATES: true }} />,
+      );
+      expect(splitSsr).not.toContain('{{name}}');
+      expect(splitSsr).toBe('<div class="x-markdown"> </div>');
+    } finally {
+      (DOMPurify as unknown as { sanitize: typeof originalSanitize }).sanitize = originalSanitize;
+    }
+
+    const t9b = assertCleanHydration({
+      content:
+        '<div><a href="/one" HREF="/two">dup</a><input VALUE="  in  " readOnly /><span style="background: url(blob:https://a/b); color: red">s</span></div>',
+    });
+    expect(t9b.serverHtml).toContain('href="/one"');
+    expect(t9b.serverHtml).not.toContain('/two');
+    expect(t9b.serverHtml).toContain('value="  in  "');
+    expect(t9b.serverHtml).toContain('blob:https://a/b');
+    expect(t9b.hydratedHtml).toBe(t9b.preHydrateDomHtml);
+
+    const t9c = assertCleanHydration({
+      content: '<div><text>svg-only-in-html</text></div>',
+      components: {
+        text: ({ children }) => <span>{children}</span>,
+      },
+    });
+    expect(t9c.serverHtml).not.toContain('svg-only-in-html');
+    expect(t9c.hydratedHtml).toBe(t9c.preHydrateDomHtml);
+
+    const t9d = assertCleanHydration({
+      content: '<!-- intro -->\n# Heading After Comment',
+    });
+    expect(t9d.serverHtml).toBe('<div class="x-markdown"><h1>Heading After Comment</h1>\n</div>');
+    expect(t9d.hydratedHtml).toBe(t9d.preHydrateDomHtml);
+
+    const t9e = assertCleanHydration({
+      content:
+        '<div><style>.note{color:red}</style><template>hidden</template><slot>foo</slot><table><col /><tr><td>c</td></tr></table></div>',
+    });
+    expect(t9e.serverHtml).toContain('<style>.note{color:red}</style>');
+    expect(t9e.serverHtml).toContain('<slot>foo</slot>');
+    expect(t9e.serverHtml).toContain('<colgroup><col/></colgroup>');
   });
 });

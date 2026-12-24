@@ -30,6 +30,14 @@
   "main": "lib/index.js",
   "module": "es/index.js",
   "typings": "es/index.d.ts",
+  "browser": {
+    "./es/XMarkdown/core/ssrSanitize": "./es/XMarkdown/core/ssrSanitize.browser.js",
+    "./es/XMarkdown/core/ssrSanitize.js": "./es/XMarkdown/core/ssrSanitize.browser.js",
+    "./lib/XMarkdown/core/ssrSanitize": "./lib/XMarkdown/core/ssrSanitize.browser.js",
+    "./lib/XMarkdown/core/ssrSanitize.js": "./lib/XMarkdown/core/ssrSanitize.browser.js",
+    "./src/XMarkdown/core/ssrSanitize": "./src/XMarkdown/core/ssrSanitize.browser.ts",
+    "./src/XMarkdown/core/ssrSanitize.ts": "./src/XMarkdown/core/ssrSanitize.browser.ts"
+  },
   "files": [
     "dist",
     "es",
