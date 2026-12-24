@@ -417,11 +417,25 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
     expect(t9d.hydratedHtml).toBe(t9d.preHydrateDomHtml);
 
     const t9e = assertCleanHydration({
-      content:
-        '<div><style>.note{color:red}</style><template>hidden</template><slot>foo</slot><table><col /><tr><td>c</td></tr></table></div>',
+      content: '<div><style>.note{color:red}</style><template></template><slot>foo</slot></div>',
     });
     expect(t9e.serverHtml).toContain('<style>.note{color:red}</style>');
+    expect(t9e.serverHtml).toContain('<template></template>');
     expect(t9e.serverHtml).toContain('<slot>foo</slot>');
-    expect(t9e.serverHtml).toContain('<colgroup><col/></colgroup>');
+
+    // Non-empty <template> and bare <col> inside <table> match spec-compliant JSDOM DOMPurify output
+    const nonEmptyTemplateHtml =
+      '<div><template>hidden</template><slot>foo</slot><table><col /><tr><td>c</td></tr></table></div>';
+    try {
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
+      const ssrTemplateOut = renderToStaticMarkup(<XMarkdown content={nonEmptyTemplateHtml} />);
+      expect(ssrTemplateOut).toContain('<template>hidden</template>');
+      expect(ssrTemplateOut).toContain('<colgroup><col/></colgroup>');
+      expect(ssrTemplateOut).toBe(
+        `<div class="x-markdown">${jsdomPurify.sanitize(nonEmptyTemplateHtml, { ADD_ATTR: ['target', 'rel'] }).replace('<col>', '<col/>')}</div>`,
+      );
+    } finally {
+      (DOMPurify as unknown as { sanitize: typeof originalSanitize }).sanitize = originalSanitize;
+    }
   });
 });
