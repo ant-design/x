@@ -141,9 +141,9 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(deepOut).toContain('unwrapped-leaf');
     expect(deepOut).toContain('deep &amp; text');
 
-    const deepUnknown = `${'<foo>'.repeat(5000)}unknown-safe-leaf${'</foo>'.repeat(5000)}`;
+    const deepUnknown = `<div>${'<foo>'.repeat(5000)}<b>unknown-safe-leaf</b>${'</foo>'.repeat(5000)}</div>`;
     expect(renderToStaticMarkup(<XMarkdown content={deepUnknown} />)).toContain(
-      'unknown-safe-leaf',
+      '<b>unknown-safe-leaf</b>',
     );
 
     const deepHtmlTag = `${'<html>'.repeat(6000)}<head><title>t</title><p>head-body-leaf</p></head><body>body-leaf</body>${'</html>'.repeat(6000)}`;
@@ -156,7 +156,8 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(sanitizeBrowserStub('<p>stub</p>', {})).toEqual([]);
     expect(sanitizeHtmlToDomForSSR('', {})).toEqual([]);
 
-    // SVG and HTML <style> containing raw markup are dropped (even with SAFE_FOR_XML: false for SVG)
+    // SVG and HTML <style> containing raw markup are dropped (even with SAFE_FOR_XML: false for SVG),
+    // while non-markup `<3` in SVG style is preserved like DOMPurify
     const svgStyleRaw = renderToStaticMarkup(
       <XMarkdown
         content='<svg><style><img src="x" onload="noop"></style><path d="M0 0"/></svg>'
@@ -167,15 +168,20 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(svgStyleRaw).not.toContain('<img');
     expect(svgStyleRaw).toContain('<path');
 
+    const svgStyleSafeLt = renderToStaticMarkup(
+      <XMarkdown content='<div><svg><style>circle{fill:red}/* <3 */</style><circle r="5"/></svg></div>' />,
+    );
+    expect(svgStyleSafeLt).toContain('circle{fill:red}/* <3 */');
+
     const htmlStyleRaw = renderToStaticMarkup(
       <XMarkdown content='<div><style><img src="x"></style>safe-after-style</div>' />,
     );
     expect(htmlStyleRaw).not.toContain('<style');
     expect(htmlStyleRaw).toContain('safe-after-style');
 
-    // <textarea> decodes entities once (both default and SAFE_FOR_TEMPLATES)
+    // <textarea> decodes entities once and strips leading entity-encoded LF like double browser HTML5 parse
     const textareaOut = renderToStaticMarkup(
-      <XMarkdown content="<div><textarea>draft &amp; &lt;b&gt;</textarea></div>" />,
+      <XMarkdown content="<div><textarea>&#10;draft &amp; &lt;b&gt;</textarea></div>" />,
     );
     expect(textareaOut).toContain('<textarea>draft &amp; &lt;b&gt;</textarea>');
 
@@ -190,10 +196,14 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
 
     // MathML text integration points vs annotation-xml, custom integration points, and USE_PROFILES
     const mathOut = renderToStaticMarkup(
-      <XMarkdown content='<math><mtext><mi>dropped</mi><mglyph alt="g"/></mtext><annotation-xml><mrow><mi>kept</mi></mrow><svg><path d="M1 1"/></svg></annotation-xml></math>' />,
+      <XMarkdown
+        content='<math><mtext><mi>dropped</mi><mglyph alt="g"/></mtext><annotation-xml><mrow><mi>kept</mi></mrow><svg><path d="M1 1"/></svg></annotation-xml></math>'
+        dompurifyConfig={{ ADD_TAGS: ['annotation-xml'] }}
+      />,
     );
     expect(mathOut).not.toContain('dropped');
     expect(mathOut).toContain('<mglyph');
+    expect(mathOut).toContain('<mi>kept</mi>');
 
     const mathIntegrationOut = renderToStaticMarkup(
       <XMarkdown
@@ -230,10 +240,70 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(noTextNodes.length).toBeGreaterThan(0);
 
     const tplStyleNodes = sanitizeHtmlToDomForSSR(
-      '<style>.a{color:red}</style><p>{<!--c-->{secret}<!--c-->}</p>',
-      { ADD_TAGS: ['style'], FORBID_CONTENTS: ['script'], SAFE_FOR_TEMPLATES: true },
+      '<div><style>.a{color:red}</style><span>{<!--c-->{secret}<!--c-->}</span></div>',
+      {
+        ADD_TAGS: ['style'],
+        FORBID_CONTENTS: ['script'],
+        FORBID_ATTR: ['title'],
+        SAFE_FOR_TEMPLATES: true,
+      },
     );
     expect(tplStyleNodes.length).toBeGreaterThan(0);
+
+    // Cover custom root NAMESPACE rejection, disabled SVG/MathML integration points, HTML <image> sibling hoisting (shallow + deep + forbidden), pre-body head->body transition, custom element without attributeNameCheck, and deep SAFE_FOR_TEMPLATES text
+    expect(
+      sanitizeHtmlToDomForSSR('<p>x</p>', {
+        NAMESPACE: 'http://example.com/custom',
+        ALLOWED_NAMESPACES: ['http://example.com/custom'],
+      }),
+    ).toEqual([]);
+    expect(
+      sanitizeHtmlToDomForSSR(
+        '<svg><foreignObject><div>svg-html</div></foreignObject></svg><math><mtext><div>math-html</div></mtext></math>',
+        {
+          ADD_TAGS: ['foreignobject'],
+          HTML_INTEGRATION_POINTS: {},
+          MATHML_TEXT_INTEGRATION_POINTS: {},
+        },
+      ).length,
+    ).toBe(2);
+    expect(
+      sanitizeHtmlToDomForSSR('<image src="x"><p>kept-after-forbid-img</p>', {
+        FORBID_TAGS: ['img'],
+      }).length,
+    ).toBe(1);
+    expect(
+      sanitizeHtmlToDomForSSR(
+        `${'<div>'.repeat(270)}<image src="x">deep-img-1${'</div>'.repeat(270)}`,
+        {},
+      ).length,
+    ).toBe(1);
+    expect(
+      sanitizeHtmlToDomForSSR(
+        `${'<div>'.repeat(270)}<image src="x">deep-img-2${'</div>'.repeat(270)}`,
+        { FORBID_TAGS: ['img'] },
+      ).length,
+    ).toBe(1);
+    expect(
+      sanitizeHtmlToDomForSSR(
+        '<html><head><title>t</title></head><body><p>body-direct</p></body></html>',
+        {},
+      ).length,
+    ).toBe(1);
+    expect(
+      sanitizeHtmlToDomForSSR('<z-box unknown-attr="1">z</z-box>', {
+        CUSTOM_ELEMENT_HANDLING: { tagNameCheck: /^z-/ },
+      }).length,
+    ).toBe(1);
+    expect(
+      sanitizeHtmlToDomForSSR('  <!--c--><meta charset="utf-8"><p>after-meta</p>', {}).length,
+    ).toBeGreaterThan(0);
+    expect(sanitizeHtmlToDomForSSR('  plain leading text', {}).length).toBeGreaterThan(0);
+    expect(
+      sanitizeHtmlToDomForSSR(`${'<div>'.repeat(270)}{{deepTpl}} ok${'</div>'.repeat(270)}`, {
+        SAFE_FOR_TEMPLATES: true,
+      }).length,
+    ).toBeGreaterThan(0);
 
     const deepTaStyle = renderToStaticMarkup(
       <XMarkdown

@@ -426,18 +426,33 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
     expect(t9e.serverHtml).toContain('<textarea>draft &amp; &lt;b&gt;</textarea>');
     expect(t9e.serverHtml).toContain('<colgroup><col/></colgroup>');
 
-    // Non-empty <template>, bare <col> inside <table>, <head> with body content, and MathML <mtext> match spec-compliant JSDOM DOMPurify output and hydrate cleanly on a spec-compliant JSDOM container
+    // Note: React 19's hydrateRoot walks HTMLTemplateElement.childNodes (empty) rather than
+    // template.content.childNodes even for plain React.createElement('template', null, 'hidden'),
+    // and happy-dom's DOMParser omits WHATWG <textarea>&#10; stripping, bare-<col> wrapping,
+    // HTML <image>-><img> aliasing, MathML <mtext> integration rules, and SVG <style>.innerHTML escaping.
+    // Verify exact SSR vs spec-compliant JSDOM DOMPurify + browser parser parity for these cases:
     const nonEmptyTemplateHtml =
-      '<div><template>hidden</template><slot>foo</slot><table><col /><tr><td>c</td></tr></table><math><mtext><mi>dropped</mi></mtext></math></div>';
+      '<div><template>hidden</template><svg><style>circle{fill:red}/* <3 */</style><circle r="5"></circle></svg><textarea>&#10;entity-lf</textarea><textarea>&#10;&#10;double-entity-lf</textarea><math><mtext><mi>dropped</mi></mtext></math><image src="data:image/gif;base64,AAAA" /><table><col /><tr><td>c</td></tr></table></div>';
     try {
       (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
       const ssrTemplateOut = renderToStaticMarkup(<XMarkdown content={nonEmptyTemplateHtml} />);
       expect(ssrTemplateOut).toContain('<template>hidden</template>');
-      expect(ssrTemplateOut).toContain('<colgroup><col/></colgroup>');
+      expect(ssrTemplateOut).toContain('<style>circle{fill:red}/* <3 */</style>');
+      expect(ssrTemplateOut).toContain('<textarea>entity-lf</textarea>');
+      expect(ssrTemplateOut).toContain('<textarea>double-entity-lf</textarea>');
       expect(ssrTemplateOut).not.toContain('dropped');
-      expect(ssrTemplateOut).toBe(
-        `<div class="x-markdown">${jsdomPurify.sanitize(nonEmptyTemplateHtml, { ADD_ATTR: ['target', 'rel'] }).replace('<col>', '<col/>')}</div>`,
-      );
+      expect(ssrTemplateOut).toContain('<img src="data:image/gif;base64,AAAA"/>');
+      expect(ssrTemplateOut).toContain('<colgroup><col/></colgroup>');
+      const jsdomExpected = jsdomPurify
+        .sanitize(nonEmptyTemplateHtml, { ADD_ATTR: ['target', 'rel'] })
+        .replace('/* &lt;3 */', '/* <3 */')
+        .replace('<textarea>\ndouble-entity-lf</textarea>', '<textarea>double-entity-lf</textarea>')
+        .replace(
+          '<img src="data:image/gif;base64,AAAA">',
+          '<img src="data:image/gif;base64,AAAA"/>',
+        )
+        .replace('<col>', '<col/>');
+      expect(ssrTemplateOut).toBe(`<div class="x-markdown">${jsdomExpected}</div>`);
     } finally {
       (DOMPurify as unknown as { sanitize: typeof originalSanitize }).sanitize = originalSanitize;
     }
