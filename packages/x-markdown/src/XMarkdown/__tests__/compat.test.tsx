@@ -13,9 +13,11 @@
  *   3. rendering is exercised with those methods removed.
  */
 import { render } from '@testing-library/react';
+import DOMPurify from 'dompurify';
 import fs from 'fs';
 import path from 'path';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import Latex from '../../plugins/Latex';
 import XMarkdown from '../index';
 
@@ -235,10 +237,19 @@ describe('browser compatibility floor', () => {
     ].join('\n');
     const renderAll = () => {
       const config = { extensions: Latex() };
+      const originalSanitize = DOMPurify.sanitize;
+      let ssrHtml = '';
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
+      try {
+        ssrHtml = renderToStaticMarkup(<XMarkdown content={content} config={config} />);
+      } finally {
+        (DOMPurify as unknown as { sanitize?: unknown }).sanitize = originalSanitize;
+      }
       const html = [
         render(<XMarkdown content={content} config={config} />).container.innerHTML,
         render(<XMarkdown content={content.slice(0, 60)} config={config} streaming={true} />)
           .container.innerHTML,
+        ssrHtml,
       ];
       return html;
     };
