@@ -106,7 +106,8 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
       '<a href="customscheme:blocked">link1</a>',
       '<a href="https://x.ant.design">link2</a>',
       '<svg><foreignObject><div>dropped</div></foreignObject><path d="M0 0" /></svg>',
-      '<span style="color: red; background: legacyFn(1)">styled</span>',
+      '<span style="color: red; background: url(customscheme:blocked)">styled1</span>',
+      '<span style="background-image: url(https://example.com/bg.png); grid-template-columns: minmax(10px, 1fr)">styled2</span>',
     ].join('\n');
 
     const html = renderToStaticMarkup(<XMarkdown content={input} />);
@@ -121,6 +122,7 @@ describe('XMarkdown in pure Node SSR (@jest-environment node)', () => {
     expect(html).toContain('href="https://x.ant.design"');
     expect(html).not.toContain('foreignObject');
     expect(html).not.toContain('dropped');
-    expect(html).not.toContain('legacyFn');
+    expect(html).toContain('https://example.com/bg.png');
+    expect(html).toContain('minmax(10px, 1fr)');
   });
 });

@@ -196,4 +196,66 @@ describe('XMarkdown SSR -> client DOMPurify hydration parity', () => {
       (DOMPurify as unknown as { sanitize?: unknown }).sanitize = originalSanitize;
     }
   });
+
+  it('aligns with DOMPurify across forms, SVG filters, namespaces, USE_PROFILES, FORBID_CONTENTS, media data URIs, and DOM clobbering', () => {
+    const jsdomPurify = DOMPurify(
+      new JSDOM('<!DOCTYPE html>').window as unknown as Parameters<typeof DOMPurify>[0],
+    );
+    const originalSanitize = DOMPurify.sanitize;
+
+    try {
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = undefined;
+
+      // 1. form/textarea, SVG filter camelCase, unknown wrapper tag unwrapping, top-level SVG/MathML child rejection, audio/video data MIME, and id/name DOM clobbering
+      const html1 = [
+        '<div>',
+        '<form><textarea>draft</textarea></form>',
+        '<svg><filter id="f1"><feGaussianBlur stdDeviation="2"></feGaussianBlur></filter><circle r="5"></circle></svg>',
+        '<circle r="9">orphan</circle>',
+        '<mrow>orphan-math</mrow>',
+        '<foo><b>kept-inner</b></foo>',
+        '<audio src="data:audio/mpeg;base64,AAAA"></audio>',
+        '<video src="data:video/mp4;base64,BBBB"></video>',
+        '<a id="attributes" name="createElement" href="https://x.ant.design">safe-link</a>',
+        '</div>',
+      ].join('');
+      const ssr1 = renderToStaticMarkup(<XMarkdown content={html1} />);
+      expect(ssr1).toContain('<form><textarea>draft</textarea></form>');
+      expect(ssr1).toContain('<feGaussianBlur stdDeviation="2"></feGaussianBlur>');
+      expect(ssr1).not.toContain('orphan');
+      expect(ssr1).toContain('<b>kept-inner</b>');
+      expect(ssr1).toContain('data:audio/mpeg;base64,AAAA');
+      expect(ssr1).toContain('data:video/mp4;base64,BBBB');
+      expect(ssr1).not.toContain('id="attributes"');
+      expect(ssr1).not.toContain('name="createElement"');
+      expect(ssr1).toBe(
+        `<div class="x-markdown">${jsdomPurify.sanitize(html1, { ADD_ATTR: ['target', 'rel'] })}</div>`,
+      );
+
+      // 2. USE_PROFILES: { html: true } excludes SVG
+      const html2 = '<div><svg><circle r="5"></circle></svg><p>text</p></div>';
+      const cfg2 = { USE_PROFILES: { html: true } };
+      const ssr2 = renderToStaticMarkup(<XMarkdown content={html2} dompurifyConfig={cfg2} />);
+      expect(ssr2).not.toContain('<svg');
+      expect(ssr2).toBe(
+        `<div class="x-markdown">${jsdomPurify.sanitize(html2, { ...cfg2, ADD_ATTR: ['target', 'rel'] })}</div>`,
+      );
+
+      // 3. FORBID_TAGS + FORBID_CONTENTS drops disallowed element subtree
+      const html3 = '<div><span>secret</span>ok</div>';
+      const cfg3 = { FORBID_TAGS: ['span'], FORBID_CONTENTS: ['span'] };
+      const ssr3 = renderToStaticMarkup(<XMarkdown content={html3} dompurifyConfig={cfg3} />);
+      expect(ssr3).toBe('<div class="x-markdown"><div>ok</div></div>');
+
+      // 4. ALLOWED_URI_REGEXP still preserves media data URI exception
+      const html4 =
+        '<div><img src="data:image/png;base64,AAAA" /><a href="http://plain.example">x</a></div>';
+      const cfg4 = { ALLOWED_URI_REGEXP: /^https:/ };
+      const ssr4 = renderToStaticMarkup(<XMarkdown content={html4} dompurifyConfig={cfg4} />);
+      expect(ssr4).toContain('data:image/png;base64,AAAA');
+      expect(ssr4).not.toContain('http://plain.example');
+    } finally {
+      (DOMPurify as unknown as { sanitize?: unknown }).sanitize = originalSanitize;
+    }
+  });
 });
