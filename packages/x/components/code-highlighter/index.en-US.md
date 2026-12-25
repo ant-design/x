@@ -31,13 +31,16 @@ For common properties, refer to: [Common Properties](/docs/react/common-props).
 
 ### CodeHighlighterProps
 
+Use `classNames` and `styles` to target individual parts of the component. The keys (`SemanticType`) are `root`, `header`, `headerTitle`, and `code`.
+
 | Property | Description | Type | Default |
 | --- | --- | --- | --- |
 | lang | Language | `string` | - |
 | children | Code content | `string` | - |
 | header | Header content, set to `false` to hide the header | `React.ReactNode \| (() => React.ReactNode \| false) \| false` | - |
-| className | Style class name | `string` |  |
-| classNames | Style class names | `string` | - |
+| className | CSS class for the root element | `string` | - |
+| classNames | CSS classes for individual parts | `Partial<Record<SemanticType, string>>` | - |
+| styles | Inline styles for individual parts | `Partial<Record<SemanticType, React.CSSProperties>>` | - |
 | highlightProps | Code highlighting configuration | [`highlightProps`](https://github.com/react-syntax-highlighter/react-syntax-highlighter?tab=readme-ov-file#props) | - |
 | showLineNumber | Whether to show line numbers | `boolean` | `false` |
 | wrapLongLines | Whether to wrap long lines | `boolean` | `false` |
