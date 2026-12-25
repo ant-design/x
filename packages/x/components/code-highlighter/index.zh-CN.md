@@ -32,11 +32,18 @@ CodeHighlighter 组件用于需要展示带有语法高亮的代码片段的场�
 
 ### CodeHighlighterProps
 
+`classNames` 和 `styles` 可分别设置 `root`、`header`、`headerTitle` 和 `code` 四个语义节点的样式类名和内联样式。`SemanticType` 表示这些节点名。
+
+`children` 为空字符串时，组件不渲染任何内容。`children` 非空且 `lang` 未传入或为空字符串时，组件只渲染原生 `<code>` 元素，`className`、`style`、`classNames` 和 `styles` 均不生效。
+
 | 属性 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
 | lang | 代码语言类型 | `string` | - |
 | children | 代码内容 | `string` | - |
 | header | 头部内容，为 `false` 时不显示头部 | `React.ReactNode \| (() => React.ReactNode \| false) \| false` | - |
+| className | 根节点的样式类名 | `string` | - |
+| classNames | 各语义节点的样式类名 | `Partial<Record<SemanticType, string>>` | - |
+| styles | 各语义节点的内联样式 | `Partial<Record<SemanticType, React.CSSProperties>>` | - |
 | highlightProps | 代码高亮配置，透传给 react-syntax-highlighter | [`SyntaxHighlighterProps`](https://github.com/react-syntax-highlighter/react-syntax-highlighter?tab=readme-ov-file#props) | - |
 | showLineNumber | 是否显示行号 | `boolean` | `false` |
 | wrapLongLines | 是否自动换行 | `boolean` | `false` |
