@@ -31,7 +31,7 @@ For common properties, refer to: [Common Properties](/docs/react/common-props).
 
 ### CodeHighlighterProps
 
-Use `classNames` and `styles` to target individual parts of the component. The keys (`SemanticType`) are `root`, `header`, `headerTitle`, and `code`.
+Use `classNames` and `styles` to target individual parts of the component. The keys (`SemanticType`) are `root`, `header`, `headerTitle`, and `code`. If `lang` is omitted or empty, the component renders a plain `<code>` element and ignores `className`, `classNames`, and `styles`.
 
 | Property | Description | Type | Default |
 | --- | --- | --- | --- |
