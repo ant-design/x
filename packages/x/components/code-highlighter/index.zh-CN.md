@@ -32,7 +32,9 @@ CodeHighlighter 组件用于需要展示带有语法高亮的代码片段的场�
 
 ### CodeHighlighterProps
 
-`classNames` 和 `styles` 可分别设置 `root`、`header`、`headerTitle` 和 `code` 四个语义节点的样式类名和内联样式。`SemanticType` 表示这些节点名。未传入 `lang` 或传入空字符串时，组件只渲染原生 `<code>` 元素，`className`、`classNames` 和 `styles` 均不生效。
+`classNames` 和 `styles` 可分别设置 `root`、`header`、`headerTitle` 和 `code` 四个语义节点的样式类名和内联样式。`SemanticType` 表示这些节点名。
+
+`children` 为空字符串时，组件不渲染任何内容。`children` 非空且 `lang` 未传入或为空字符串时，组件只渲染原生 `<code>` 元素，`className`、`style`、`classNames` 和 `styles` 均不生效。
 
 | 属性 | 说明 | 类型 | 默认值 |
 | --- | --- | --- | --- |
