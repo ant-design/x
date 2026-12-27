@@ -878,6 +878,13 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
   // ============================ Effects =============================
 
   useEffect(() => {
+    if (disabled) {
+      isCompositionRef.current = false;
+      keyLockRef.current = false;
+    }
+  }, [disabled]);
+
+  useEffect(() => {
     initRenderSlot();
     if (!skill) {
       triggerValueChange();
@@ -932,6 +939,18 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
         onSelect={onInternalSelect}
         onInput={onInternalInput}
         {...(restProps as React.HTMLAttributes<HTMLDivElement>)}
+        {...(disabled && {
+          'aria-disabled': true,
+          contentEditable: false,
+          tabIndex: -1,
+          onCut: undefined,
+          onKeyDown: undefined,
+          onKeyUp: undefined,
+          onPaste: undefined,
+          onCompositionStart: undefined,
+          onCompositionEnd: undefined,
+          onInput: undefined,
+        })}
       />
       <div
         style={{

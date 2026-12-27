@@ -173,6 +173,52 @@ describe('Sender Slot Component', () => {
   beforeEach(() => {
     setupDOMMocks();
   });
+  it('disables the slot editor and restores it when enabled', () => {
+    const slotConfig = [textSlotConfig];
+    const onChange = jest.fn();
+    const onSubmit = jest.fn();
+    const { getByRole, rerender } = render(
+      <Sender slotConfig={slotConfig} disabled onChange={onChange} onSubmit={onSubmit} />,
+    );
+    const editor = getByRole('textbox');
+    expect(editor).toHaveAttribute('contenteditable', 'false');
+    expect(editor).toHaveAttribute('tabindex', '-1');
+    expect(editor).toHaveAttribute('aria-disabled', 'true');
+
+    onChange.mockClear();
+    fireEvent.input(editor);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(<Sender slotConfig={slotConfig} />);
+    expect(editor).toHaveAttribute('contenteditable', 'true');
+    expect(editor).toHaveAttribute('tabindex', '0');
+    expect(editor).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('keeps the editor disabled after starting a composition', () => {
+    const slotConfig = [textSlotConfig];
+    const onSubmit = jest.fn();
+    const onChange = jest.fn();
+    const attributes = { tabIndex: 1, 'aria-disabled': false };
+    const { getByRole, rerender } = render(<Sender slotConfig={slotConfig} onSubmit={onSubmit} />);
+    const editor = getByRole('textbox');
+    fireEvent.compositionStart(editor);
+
+    rerender(<Sender {...attributes} slotConfig={slotConfig} disabled onSubmit={onSubmit} onChange={onChange} />);
+    expect(editor).toHaveAttribute('contenteditable', 'false');
+    expect(editor).toHaveAttribute('tabindex', '-1');
+    onChange.mockClear();
+    fireEvent.input(editor);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // A browser may stop composition on disable without an end event.
+    rerender(<Sender slotConfig={slotConfig} onSubmit={onSubmit} />);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('should render all slot types correctly', async () => {
     const onChange = jest.fn();
     const slotConfig = [
