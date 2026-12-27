@@ -1,3 +1,4 @@
+import { Lexer } from 'marked';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { detectUnclosedComponentTags } from '../core/detectUnclosedComponentTags';
 import { StreamCacheTokenType, StreamingOption, XMarkdownProps } from '../interface';
@@ -457,8 +458,20 @@ const trackSectionBoundary = (
  * for a later chunk.
  */
 const buildSections = (cache: StreamCache, output: string, limit: number): string[] | null => {
-  const { offsets } = cache.sections;
-  if (cache.sections.noSplit || offsets.length === 0) return null;
+  const { offsets, noSplit, lineStart, rawBlock, inHtmlBlock } = cache.sections;
+  if (noSplit || offsets.length === 0) return null;
+  // The final line may never reach trackSectionBoundary. Check the visible
+  // section in context so a code span or a bare "[label]:" keeps its sections.
+  if (
+    lineStart < limit &&
+    !cache.fence.inFenced &&
+    !rawBlock &&
+    !inHtmlBlock &&
+    DEFINITION_LINE.test(output.slice(lineStart))
+  ) {
+    const section = output.slice(offsets[offsets.length - 1]);
+    if (Object.keys(Lexer.lex(section, { gfm: true }).links).length > 0) return null;
+  }
   const sections: string[] = [];
   let start = 0;
   for (const offset of offsets) {
