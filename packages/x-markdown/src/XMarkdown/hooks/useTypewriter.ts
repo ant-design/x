@@ -215,8 +215,8 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         continue;
       }
       scan.atLineStart = false;
-      // One or two leading backticks were not a fence: they opened inline code.
-      if (scan.lineFenceChar === '`' && scan.lineFenceLen < 3) {
+      // Even a run of three or more can open an inline span on this line.
+      if (scan.lineFenceChar === '`') {
         scan.inlineCodeLen = scan.lineFenceLen;
       }
     }
@@ -226,6 +226,8 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       continue;
     }
     if (char === '`') {
+      // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
+      if (scan.lineFenceChar === '`') scan.lineFenceLen = 0;
       scan.backtickRun += 1;
       continue;
     }

@@ -63,6 +63,8 @@ interface FenceState {
   lineFenceChar: string;
   lineFenceLen: number;
   lineFenceRunEnded: boolean;
+  /** Backtick fences cannot have a backtick in the info string (CommonMark 4.5). */
+  lineInfoHasBacktick: boolean;
   /** Whether every char after the leading run is whitespace (closing fences allow only whitespace) */
   lineTailBlank: boolean;
 }
@@ -271,6 +273,7 @@ const getInitialFenceState = (): FenceState => ({
   lineFenceChar: '',
   lineFenceLen: 0,
   lineFenceRunEnded: false,
+  lineInfoHasBacktick: false,
   lineTailBlank: true,
 });
 
@@ -484,7 +487,7 @@ const feedFenceState = (fence: FenceState, char: string): void => {
   if (char === '\n') {
     // Line completed: apply it to the fence state, then reset per-line tracking.
     if (fence.lineFenceLen >= 3) {
-      if (!fence.inFenced) {
+      if (!fence.inFenced && !(fence.lineFenceChar === '`' && fence.lineInfoHasBacktick)) {
         fence.inFenced = true;
         fence.fenceChar = fence.lineFenceChar;
         fence.fenceLen = fence.lineFenceLen;
@@ -505,6 +508,7 @@ const feedFenceState = (fence: FenceState, char: string): void => {
     fence.lineFenceChar = '';
     fence.lineFenceLen = 0;
     fence.lineFenceRunEnded = false;
+    fence.lineInfoHasBacktick = false;
     fence.lineTailBlank = true;
     return;
   }
@@ -524,6 +528,7 @@ const feedFenceState = (fence: FenceState, char: string): void => {
       fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
     }
   } else {
+    if (char === '`') fence.lineInfoHasBacktick = true;
     fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
   }
 };

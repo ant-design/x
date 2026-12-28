@@ -233,7 +233,7 @@ describe('useTypewriter', () => {
       expect(outputs.some((o) => o === 'Run `a.b.c` now.' || o === 'Run `a.b.c` now.\n')).toBe(true);
     });
 
-    it.each(['``a.b``', 'Use ``a`b.c``', 'Run `a``b.c`', 'Try ```a.b```'])(
+    it.each(['``a.b``', '```a.b```', 'Use ``a`b.c``', 'Run `a``b.c`', 'Try ```a.b```'])(
       'only closes inline code on a matching backtick run across chunks: %s',
       (code) => {
         const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };

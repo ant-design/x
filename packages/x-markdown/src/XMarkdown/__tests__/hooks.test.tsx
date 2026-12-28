@@ -402,6 +402,22 @@ describe('XMarkdown hooks', () => {
   });
 
   describe('useStreaming fenced code blocks', () => {
+    it('resumes link handling after a line starting with a triple-backtick code span', () => {
+      const prefix = '```user.name```\n\nSee ';
+      const streaming = { hasNextChunk: true };
+      const { container, rerender } = render(
+        <XMarkdownProbe content="```user.name`" streaming={streaming} />,
+      );
+      rerender(<XMarkdownProbe content={`${prefix}[docs](https://x.ant`} streaming={streaming} />);
+      expect(container.querySelector('code')?.textContent).toBe('user.name');
+      expect(container.textContent).not.toContain('[docs]');
+      expect(container.querySelector('a')).toBeNull();
+
+      const content = `${prefix}[docs](https://x.ant.design)`;
+      rerender(<XMarkdownProbe content={content} streaming={streaming} />);
+      expect(container.querySelector('a')?.textContent).toBe('docs');
+    });
+
     fencedCodeTestCases.forEach(({ title, input, output, config }) => {
       it(`should handle ${title}`, () => {
         const { container } = render(
