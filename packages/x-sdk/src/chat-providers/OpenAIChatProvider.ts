@@ -32,7 +32,7 @@ export default class OpenAIChatProvider<
   transformMessage(info: TransformMessage<ChatMessage, Output>): ChatMessage {
     const { originMessage, chunk, responseHeaders } = info;
     let currentContent = '';
-    let role = 'assistant';
+    let role = originMessage?.role || 'assistant';
     try {
       let message: any;
       if (responseHeaders.get('content-type')?.includes('text/event-stream')) {
@@ -46,10 +46,10 @@ export default class OpenAIChatProvider<
         message?.choices?.forEach((choice: any) => {
           if (choice?.delta) {
             currentContent += choice.delta.content || '';
-            role = choice.delta.role || 'assistant';
+            role = choice.delta.role || role;
           } else if (choice?.message) {
             currentContent += choice.message.content || '';
-            role = choice.message.role || 'assistant';
+            role = choice.message.role || role;
           }
         });
       }

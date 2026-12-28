@@ -553,6 +553,45 @@ describe('OpenAiChatProvider test', () => {
       expect(result).toEqual({ role: 'assistant', content: 'Hello, world!' });
     });
 
+    it('should preserve the initial role in later streaming deltas', () => {
+      const openAIProvider = new OpenAIChatProvider({
+        request: XRequest(baseURL, {
+          manual: true,
+        }),
+      });
+      const initial = openAIProvider.transformMessage({
+        chunk: {
+          data: '{"choices":[{"delta":{"role":"system"}}]}',
+        },
+        chunks: [],
+        status: 'loading',
+        responseHeaders: headers,
+      });
+      const result = openAIProvider.transformMessage({
+        originMessage: initial,
+        chunk: {
+          data: '{"choices":[{"delta":{"content":"hello"}}]}',
+        },
+        chunks: [],
+        status: 'loading',
+        responseHeaders: headers,
+      });
+
+      expect(initial).toEqual({ role: 'system', content: '' });
+      expect(result).toEqual({ role: 'system', content: 'hello' });
+
+      const assistant = openAIProvider.transformMessage({
+        originMessage: { role: 'assistant', content: 'previous' } as any,
+        chunk: {
+          data: '{"choices":[{"delta":{"content":" response"}}]}',
+        },
+        chunks: [],
+        status: 'loading',
+        responseHeaders: headers,
+      });
+      expect(assistant).toEqual({ role: 'assistant', content: 'previous response' });
+    });
+
     it('should handle real-world OpenAI non-streaming response format', () => {
       const openAIProvider = new OpenAIChatProvider({
         request: XRequest(baseURL, {
