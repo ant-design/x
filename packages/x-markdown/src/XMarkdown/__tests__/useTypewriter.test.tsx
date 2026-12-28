@@ -250,11 +250,17 @@ describe('useTypewriter', () => {
 
     it.each([
       ['```a`\nb.c``` end.', '```a`\nb.'],
+      ['```a`\n\u00a0\nb.c``` end.', '```a`\n\u00a0\nb.'],
       ['```a`\n``` text ```b.c``` end.', '```a`\n``` text ```b.'],
       ['```a`\n``` text `b\nc.d` end.', '```a`\n``` text `b\nc.'],
+      ['```a`\n``` text `b\n` end.', ''],
       ['```a`\n``` text ``\nc.d`` end.', '```a`\n``` text ``\nc.'],
       ['```a`\n\nDone.', ''],
       ['```a`\n  \r\nDone.', ''],
+      ['```a`b\n# Title.', ''],
+      ['```a`b\n- item.', ''],
+      ['```a`b\n> quote.', ''],
+      ['```a`b\n---\nDone.', ''],
     ])('resumes sentences after a multiline span or a paragraph break: %s', (end, inside) => {
       const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
       const { result, rerender } = setup({ input: '', typewriter: config, active: true });
@@ -264,6 +270,17 @@ describe('useTypewriter', () => {
       const outputs = drain(result);
       if (inside) expect(outputs).not.toContain(inside);
       expect(outputs).toContain(end);
+    });
+
+    it.each([
+      ['text `b\n` end.', 'text `b\n` end. Next'],
+      ['text `b\n`\nend.', 'text `b\n`\nend. Next'],
+      ['text `unclosed\n\nDone.', 'text `unclosed\n\nDone. Next'],
+    ])('resumes sentences after a line-leading closing backtick or blank line: %s', (end, text) => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      rerender({ input: text, typewriter: config, active: true });
+      expect(drain(result)).toContain(end);
     });
 
     it('keeps leading spaces as configured delimiters outside fenced code', () => {
