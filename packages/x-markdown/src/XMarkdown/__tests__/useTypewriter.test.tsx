@@ -250,6 +250,7 @@ describe('useTypewriter', () => {
 
     it.each([
       ['```a`\nb.c``` end.', '```a`\nb.'],
+      ['```a`\n``` text ```b.c``` end.', '```a`\n``` text ```b.'],
       ['```a`\n\nDone.', ''],
       ['```a`\n  \r\nDone.', ''],
     ])('resumes sentences after a multiline span or a paragraph break: %s', (end, inside) => {

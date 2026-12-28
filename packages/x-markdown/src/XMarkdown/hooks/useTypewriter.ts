@@ -236,7 +236,9 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
     if (char === '`') {
       // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
       if (scan.lineFenceChar === '`' && scan.lineFenceLen >= 3) {
-        scan.multilineSpan = true;
+        const closesSpan = scan.multilineSpan && scan.lineFenceLen === scan.inlineCodeLen;
+        if (closesSpan) scan.inlineCodeLen = 0;
+        scan.multilineSpan = !closesSpan;
         scan.lineFenceLen = 0;
       }
       scan.backtickRun += 1;

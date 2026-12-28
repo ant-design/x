@@ -402,6 +402,16 @@ describe('XMarkdown hooks', () => {
   });
 
   describe('useStreaming fenced code blocks', () => {
+    it('keeps a longer code span open across a shorter rejected fence', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      const input = '````a`\n```b` c``` [docs](https://x.ant d```` tail';
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+    });
+
     it('streams the closing run of a multiline code span and resumes link handling', () => {
       const streaming = { hasNextChunk: true };
       const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {

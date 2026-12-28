@@ -492,7 +492,9 @@ const feedFenceState = (fence: FenceState, char: string): void => {
     } else {
       // A run may straddle chunks. Only an exact match or a paragraph break ends the span.
       const blankLine = char === '\n' && fence.lineFenceLen === 0 && fence.lineTailBlank;
-      if (fence.spanRun === fence.spanLen || blankLine) fence.spanLen = 0;
+      // A leading run can still be a real fence. Resolve it when the line disambiguates it.
+      const leadingFence = !fence.lineFenceRunEnded && fence.lineFenceLen >= 3;
+      if ((!leadingFence && fence.spanRun === fence.spanLen) || blankLine) fence.spanLen = 0;
       fence.spanRun = 0;
     }
   }
@@ -542,8 +544,13 @@ const feedFenceState = (fence: FenceState, char: string): void => {
   } else {
     // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
     if (!fence.inFenced && fence.lineFenceChar === '`' && fence.lineFenceLen >= 3 && char === '`') {
-      fence.spanLen = fence.lineFenceLen;
-      fence.spanRun = 1;
+      if (fence.spanLen === 0) {
+        fence.spanLen = fence.lineFenceLen;
+        fence.spanRun = 1;
+      } else if (fence.spanLen === fence.lineFenceLen) {
+        fence.spanLen = 0;
+        fence.spanRun = 0;
+      }
       fence.lineFenceLen = 0;
     }
     fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
