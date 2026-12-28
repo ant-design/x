@@ -198,6 +198,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         scan.multilineSpan = false;
       }
       if (!scan.multilineSpan) scan.inlineCodeLen = 0;
+      else if (scan.inlineCodeLen === 0) scan.inlineCodeLen = scan.backtickRun;
       scan.lineIndent = 0;
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
@@ -236,9 +237,9 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
     if (char === '`') {
       // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
       if (scan.lineFenceChar === '`' && scan.lineFenceLen >= 3) {
-        const closesSpan = scan.multilineSpan && scan.lineFenceLen === scan.inlineCodeLen;
-        if (closesSpan) scan.inlineCodeLen = 0;
-        scan.multilineSpan = !closesSpan;
+        // If the leading run closed the old span, the new run can span lines too.
+        if (scan.multilineSpan && scan.lineFenceLen === scan.inlineCodeLen) scan.inlineCodeLen = 0;
+        scan.multilineSpan = true;
         scan.lineFenceLen = 0;
       }
       scan.backtickRun += 1;

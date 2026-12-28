@@ -486,9 +486,13 @@ const commitCache = (cache: StreamCache): void => {
 };
 
 const feedFenceState = (fence: FenceState, char: string): void => {
-  if (fence.spanLen > 0) {
+  if (fence.spanLen > 0 || fence.spanRun > 0) {
     if (char === '`') {
       fence.spanRun += 1;
+    } else if (fence.spanLen === 0) {
+      // The opening run of the next span is now complete, even if split across chunks.
+      fence.spanLen = fence.spanRun;
+      fence.spanRun = 0;
     } else {
       // A run may straddle chunks. Only an exact match or a paragraph break ends the span.
       const blankLine = char === '\n' && fence.lineFenceLen === 0 && fence.lineTailBlank;
@@ -548,8 +552,9 @@ const feedFenceState = (fence: FenceState, char: string): void => {
         fence.spanLen = fence.lineFenceLen;
         fence.spanRun = 1;
       } else if (fence.spanLen === fence.lineFenceLen) {
+        // The leading run closed the previous span. The current backtick starts a new one.
         fence.spanLen = 0;
-        fence.spanRun = 0;
+        fence.spanRun = 1;
       }
       fence.lineFenceLen = 0;
     }
@@ -559,7 +564,7 @@ const feedFenceState = (fence: FenceState, char: string): void => {
 
 // An opening fence takes effect as soon as it appears, even on the partial last line.
 const isInCodeBlock = (fence: FenceState): boolean =>
-  fence.inFenced || fence.lineFenceLen >= 3 || fence.spanLen > 0;
+  fence.inFenced || fence.lineFenceLen >= 3 || fence.spanLen > 0 || fence.spanRun > 0;
 
 /* ------------ Completion of the pending token ------------ */
 
