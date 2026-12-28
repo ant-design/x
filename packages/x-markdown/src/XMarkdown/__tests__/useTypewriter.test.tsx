@@ -251,6 +251,7 @@ describe('useTypewriter', () => {
     it.each([
       ['```a`\nb.c``` end.', '```a`\nb.'],
       ['```a`\n\u00a0\nb.c``` end.', '```a`\n\u00a0\nb.'],
+      ['```a`\n- \nb.c``` end.', '```a`\n- \nb.'],
       ['```a`\n``` text ```b.c``` end.', '```a`\n``` text ```b.'],
       ['```a`\n``` text `b\nc.d` end.', '```a`\n``` text `b\nc.'],
       ['```a`\n``` text `b\n` end.', ''],
@@ -270,6 +271,29 @@ describe('useTypewriter', () => {
       const outputs = drain(result);
       if (inside) expect(outputs).not.toContain(inside);
       expect(outputs).toContain(end);
+    });
+
+    it('does not treat mid-line block syntax inside inline code as a paragraph break', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const text = 'Use `a > b.c` next. More';
+      rerender({ input: text, typewriter: config, active: true });
+      const outputs = drain(result);
+      expect(outputs).not.toContain('Use `a > b.');
+      expect(outputs).toContain('Use `a > b.c` next.');
+    });
+
+    it('restores sentence boundaries inside an unclosed backtick run when the paragraph ends', () => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      const part1 = 'Use ``` a`b here.\n';
+      const full = `${part1}Next one. Then more.\n\nEnd.`;
+      rerender({ input: part1, typewriter: config, active: true });
+      frame(result);
+      rerender({ input: full, typewriter: config, active: true });
+      const outputs = drain(result);
+      expect(outputs).toContain(`${part1}Next one.`);
+      expect(outputs).toContain(`${part1}Next one. Then more.`);
     });
 
     it.each([

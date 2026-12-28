@@ -453,6 +453,21 @@ describe('XMarkdown hooks', () => {
       expect(result.current).toBe(input);
     });
 
+    it.each([
+      ['empty list marker', '```a`\n- \n[docs](https://x.ant d``` tail '],
+      ['mid-line heading syntax inside code span', '```a`# [docs](https://x.ant d``` tail '],
+      ['multiline single-backtick span after closer', '```a`\n``` text `b\n[docs](https://x.ant d` tail '],
+    ])('keeps code spans intact across %s', (_, input) => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+      rerender(`${input}[more](https://x.ant`);
+      expect(result.current).toBe(input);
+    });
+
     it('streams a second code span after a line-leading closing run', () => {
       const streaming = { hasNextChunk: true };
       const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {

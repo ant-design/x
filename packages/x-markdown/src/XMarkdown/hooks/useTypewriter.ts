@@ -142,7 +142,7 @@ export const alignToGrapheme = (text: string, length: number): number => {
 };
 
 const isBlankLineChar = (char: string): boolean => char === ' ' || char === '\t' || char === '\r';
-const PARAGRAPH_INTERRUPT_LINE = /^ {0,3}(?:>|#{1,6}[ \t]|[-+*][ \t]|1[.)][ \t])/;
+const PARAGRAPH_INTERRUPT_LINE = /^ {0,3}(?:>|#{1,6}[ \t]|(?:[-+*]|1[.)])[ \t]+[^ \t\r])/;
 const THEMATIC_BREAK_LINE = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})\r?$/;
 const BARE_HEADING_LINE = /^ {0,3}#{1,6}\r?$/;
 
@@ -159,6 +159,8 @@ interface BoundaryScan {
   scanned: number;
   /** Offsets (exclusive ends) at which a sentence may be cut */
   boundaries: number[];
+  /** Candidate delimiters seen inside an unclosed inline code span; restored if it never closes */
+  pendingBoundaries: number[];
   inFence: boolean;
   fenceChar: string;
   fenceLen: number;
@@ -176,6 +178,7 @@ interface BoundaryScan {
 const initialScan = (): BoundaryScan => ({
   scanned: 0,
   boundaries: [],
+  pendingBoundaries: [],
   inFence: false,
   fenceChar: '',
   fenceLen: 0,
@@ -187,6 +190,27 @@ const initialScan = (): BoundaryScan => ({
   backtickRun: 0,
   linePrefix: '',
 });
+
+const flushPendingBoundaries = (scan: BoundaryScan): void => {
+  if (scan.pendingBoundaries.length === 0) return;
+  const merged: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < scan.boundaries.length && j < scan.pendingBoundaries.length) {
+    if (scan.boundaries[i] < scan.pendingBoundaries[j]) {
+      merged.push(scan.boundaries[i++]);
+    } else if (scan.pendingBoundaries[j] < scan.boundaries[i]) {
+      merged.push(scan.pendingBoundaries[j++]);
+    } else {
+      merged.push(scan.boundaries[i++]);
+      j++;
+    }
+  }
+  while (i < scan.boundaries.length) merged.push(scan.boundaries[i++]);
+  while (j < scan.pendingBoundaries.length) merged.push(scan.pendingBoundaries[j++]);
+  scan.boundaries = merged;
+  scan.pendingBoundaries = [];
+};
 
 /**
  * Extend the sentence-boundary scan to cover `text`. Delimiters inside fenced
@@ -202,7 +226,10 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inFence = true;
           scan.fenceChar = scan.lineFenceChar;
           scan.fenceLen = scan.lineFenceLen;
-          scan.inlineCodeLen = 0;
+          if (scan.inlineCodeLen > 0) {
+            scan.inlineCodeLen = 0;
+            flushPendingBoundaries(scan);
+          }
         } else if (scan.lineFenceChar === scan.fenceChar && scan.lineFenceLen >= scan.fenceLen) {
           scan.inFence = false;
         }
@@ -218,8 +245,12 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         const blockBreak =
           THEMATIC_BREAK_LINE.test(scan.linePrefix) || BARE_HEADING_LINE.test(scan.linePrefix);
         if (scan.inlineCodeLen > 0) {
-          if (blankLine || leadingClosed || trailingClosed || blockBreak) {
+          if (leadingClosed || trailingClosed) {
             scan.inlineCodeLen = 0;
+            scan.pendingBoundaries = [];
+          } else if (blankLine || blockBreak) {
+            scan.inlineCodeLen = 0;
+            flushPendingBoundaries(scan);
           }
         } else if (scan.backtickRun > 0) {
           scan.inlineCodeLen = scan.backtickRun;
@@ -239,17 +270,17 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       scan.boundaries.push(i + 1);
       continue;
     }
-    if (!scan.inFence && scan.inlineCodeLen > 0) {
-      scan.linePrefix = appendLinePrefix(scan.linePrefix, char);
-      if (PARAGRAPH_INTERRUPT_LINE.test(scan.linePrefix)) {
-        scan.inlineCodeLen = 0;
-      }
+    scan.linePrefix = appendLinePrefix(scan.linePrefix, char);
+    if (!scan.inFence && scan.inlineCodeLen > 0 && PARAGRAPH_INTERRUPT_LINE.test(scan.linePrefix)) {
+      scan.inlineCodeLen = 0;
+      flushPendingBoundaries(scan);
     }
     if (scan.atLineStart) {
       if (scan.lineFenceLen === 0 && isBlankLineChar(char)) {
         scan.lineIndent += char === '\t' ? 4 : char === ' ' ? 1 : 0;
-        if (!scan.inFence && scan.inlineCodeLen === 0 && delimiters.has(char)) {
-          scan.boundaries.push(i + 1);
+        if (!scan.inFence && delimiters.has(char)) {
+          if (scan.inlineCodeLen === 0) scan.boundaries.push(i + 1);
+          else scan.pendingBoundaries.push(i + 1);
         }
         continue;
       }
@@ -270,6 +301,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inlineCodeLen = scan.lineFenceLen;
         } else if (scan.lineFenceLen === scan.inlineCodeLen) {
           scan.inlineCodeLen = 0;
+          scan.pendingBoundaries = [];
         }
         scan.lineFenceChar = '';
         scan.lineFenceLen = 0;
@@ -287,6 +319,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inlineCodeLen = scan.lineFenceLen;
         } else if (scan.lineFenceLen === scan.inlineCodeLen) {
           scan.inlineCodeLen = 0;
+          scan.pendingBoundaries = [];
         }
         scan.lineFenceChar = '';
         scan.lineFenceLen = 0;
@@ -300,11 +333,16 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         scan.inlineCodeLen = scan.backtickRun;
       } else if (scan.backtickRun === scan.inlineCodeLen) {
         scan.inlineCodeLen = 0;
+        scan.pendingBoundaries = [];
       }
       scan.backtickRun = 0;
     }
-    if (scan.inlineCodeLen === 0 && scan.lineFenceLen < 3 && delimiters.has(char)) {
-      scan.boundaries.push(i + 1);
+    if (scan.lineFenceLen < 3 && delimiters.has(char)) {
+      if (scan.inlineCodeLen === 0) {
+        scan.boundaries.push(i + 1);
+      } else {
+        scan.pendingBoundaries.push(i + 1);
+      }
     }
   }
   scan.scanned = text.length;
