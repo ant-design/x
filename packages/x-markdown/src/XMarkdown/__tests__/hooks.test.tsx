@@ -402,6 +402,20 @@ describe('XMarkdown hooks', () => {
   });
 
   describe('useStreaming fenced code blocks', () => {
+    it('streams the closing run of a multiline code span and resumes link handling', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '```a`\nb``',
+      });
+      const completed = '```a`\nb``` tail ';
+      rerender(completed);
+      expect(result.current).toBe(completed);
+      rerender(`${completed}[docs](https://x.ant`);
+      expect(result.current).toBe(completed);
+      rerender('```a`\n\nSee [docs](https://x.ant');
+      expect(result.current).toBe('```a`\n\nSee ');
+    });
+
     it('resumes link handling after a line starting with a triple-backtick code span', () => {
       const prefix = '```user.name```\n\nSee ';
       const streaming = { hasNextChunk: true };

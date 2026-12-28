@@ -63,8 +63,9 @@ interface FenceState {
   lineFenceChar: string;
   lineFenceLen: number;
   lineFenceRunEnded: boolean;
-  /** Backtick fences cannot have a backtick in the info string (CommonMark 4.5). */
-  lineInfoHasBacktick: boolean;
+  /** A rejected backtick fence can instead open an inline span across a soft line break. */
+  spanLen: number;
+  spanRun: number;
   /** Whether every char after the leading run is whitespace (closing fences allow only whitespace) */
   lineTailBlank: boolean;
 }
@@ -273,7 +274,8 @@ const getInitialFenceState = (): FenceState => ({
   lineFenceChar: '',
   lineFenceLen: 0,
   lineFenceRunEnded: false,
-  lineInfoHasBacktick: false,
+  spanLen: 0,
+  spanRun: 0,
   lineTailBlank: true,
 });
 
@@ -484,10 +486,21 @@ const commitCache = (cache: StreamCache): void => {
 };
 
 const feedFenceState = (fence: FenceState, char: string): void => {
+  if (fence.spanLen > 0) {
+    if (char === '`') {
+      fence.spanRun += 1;
+    } else {
+      // A run may straddle chunks. Only an exact match or a paragraph break ends the span.
+      const blankLine = char === '\n' && fence.lineFenceLen === 0 && fence.lineTailBlank;
+      if (fence.spanRun === fence.spanLen || blankLine) fence.spanLen = 0;
+      fence.spanRun = 0;
+    }
+  }
   if (char === '\n') {
     // Line completed: apply it to the fence state, then reset per-line tracking.
     if (fence.lineFenceLen >= 3) {
-      if (!fence.inFenced && !(fence.lineFenceChar === '`' && fence.lineInfoHasBacktick)) {
+      if (!fence.inFenced) {
+        fence.spanLen = 0;
         fence.inFenced = true;
         fence.fenceChar = fence.lineFenceChar;
         fence.fenceLen = fence.lineFenceLen;
@@ -508,7 +521,6 @@ const feedFenceState = (fence: FenceState, char: string): void => {
     fence.lineFenceChar = '';
     fence.lineFenceLen = 0;
     fence.lineFenceRunEnded = false;
-    fence.lineInfoHasBacktick = false;
     fence.lineTailBlank = true;
     return;
   }
@@ -528,13 +540,19 @@ const feedFenceState = (fence: FenceState, char: string): void => {
       fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
     }
   } else {
-    if (char === '`') fence.lineInfoHasBacktick = true;
+    // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
+    if (!fence.inFenced && fence.lineFenceChar === '`' && fence.lineFenceLen >= 3 && char === '`') {
+      fence.spanLen = fence.lineFenceLen;
+      fence.spanRun = 1;
+      fence.lineFenceLen = 0;
+    }
     fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
   }
 };
 
 // An opening fence takes effect as soon as it appears, even on the partial last line.
-const isInCodeBlock = (fence: FenceState): boolean => fence.inFenced || fence.lineFenceLen >= 3;
+const isInCodeBlock = (fence: FenceState): boolean =>
+  fence.inFenced || fence.lineFenceLen >= 3 || fence.spanLen > 0;
 
 /* ------------ Completion of the pending token ------------ */
 

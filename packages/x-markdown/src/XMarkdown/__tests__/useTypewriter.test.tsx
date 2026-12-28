@@ -248,6 +248,21 @@ describe('useTypewriter', () => {
       },
     );
 
+    it.each([
+      ['```a`\nb.c``` end.', '```a`\nb.'],
+      ['```a`\n\nDone.', ''],
+      ['```a`\n  \r\nDone.', ''],
+    ])('resumes sentences after a multiline span or a paragraph break: %s', (end, inside) => {
+      const config: TypewriterOption = { unit: 'sentence', delimiters: ['.'], maxCps: 40 };
+      const { result, rerender } = setup({ input: '', typewriter: config, active: true });
+      rerender({ input: '```a`\n', typewriter: config, active: true });
+      frame(result);
+      rerender({ input: `${end} Next`, typewriter: config, active: true });
+      const outputs = drain(result);
+      if (inside) expect(outputs).not.toContain(inside);
+      expect(outputs).toContain(end);
+    });
+
     it('keeps leading spaces as configured delimiters outside fenced code', () => {
       const config: TypewriterOption = { unit: 'sentence', delimiters: [' '], maxCps: 40 };
       const { result, rerender } = setup({ input: '', typewriter: config, active: true });

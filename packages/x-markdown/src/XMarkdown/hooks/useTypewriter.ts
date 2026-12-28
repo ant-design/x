@@ -155,6 +155,7 @@ interface BoundaryScan {
   lineFenceChar: string;
   lineFenceLen: number;
   inlineCodeLen: number;
+  multilineSpan: boolean;
   backtickRun: number;
 }
 
@@ -169,6 +170,7 @@ const initialScan = (): BoundaryScan => ({
   lineFenceChar: '',
   lineFenceLen: 0,
   inlineCodeLen: 0,
+  multilineSpan: false,
   backtickRun: 0,
 });
 
@@ -190,11 +192,16 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inFence = false;
         }
       }
+      // A soft line break can occur inside a leading code span. A blank line cannot.
+      const blankLine = scan.atLineStart && scan.lineFenceLen === 0;
+      if (blankLine || scan.inFence || scan.backtickRun === scan.inlineCodeLen) {
+        scan.multilineSpan = false;
+      }
+      if (!scan.multilineSpan) scan.inlineCodeLen = 0;
       scan.lineIndent = 0;
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
       scan.atLineStart = true;
-      scan.inlineCodeLen = 0;
       scan.backtickRun = 0;
       // A line end is always a boundary, code included: revealing code line
       // by line is the natural typewriter rhythm, and a paragraph break is a
@@ -203,6 +210,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       continue;
     }
     if (scan.atLineStart) {
+      if (scan.multilineSpan && scan.lineFenceLen === 0 && /\s/.test(char)) continue;
       // Match useStreaming: up to three spaces can precede either fence.
       if (char === ' ' && scan.lineFenceLen === 0 && scan.lineIndent < 3) {
         scan.lineIndent += 1;
@@ -216,7 +224,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       }
       scan.atLineStart = false;
       // Even a run of three or more can open an inline span on this line.
-      if (scan.lineFenceChar === '`') {
+      if (scan.lineFenceChar === '`' && !scan.multilineSpan) {
         scan.inlineCodeLen = scan.lineFenceLen;
       }
     }
@@ -227,7 +235,10 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
     }
     if (char === '`') {
       // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
-      if (scan.lineFenceChar === '`') scan.lineFenceLen = 0;
+      if (scan.lineFenceChar === '`' && scan.lineFenceLen >= 3) {
+        scan.multilineSpan = true;
+        scan.lineFenceLen = 0;
+      }
       scan.backtickRun += 1;
       continue;
     }
@@ -236,6 +247,7 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
       if (scan.inlineCodeLen === 0) {
         scan.inlineCodeLen = scan.backtickRun;
       } else if (scan.backtickRun === scan.inlineCodeLen) {
+        scan.multilineSpan = false;
         scan.inlineCodeLen = 0;
       }
       scan.backtickRun = 0;
