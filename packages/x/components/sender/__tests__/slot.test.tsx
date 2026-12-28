@@ -206,7 +206,15 @@ describe('Sender Slot Component', () => {
     const editor = getByRole('textbox');
     fireEvent.compositionStart(editor);
 
-    rerender(<Sender {...attributes} slotConfig={slotConfig} disabled onSubmit={onSubmit} onChange={onChange} />);
+    rerender(
+      <Sender
+        {...attributes}
+        slotConfig={slotConfig}
+        disabled
+        onSubmit={onSubmit}
+        onChange={onChange}
+      />,
+    );
     expect(editor).toHaveAttribute('contenteditable', 'false');
     expect(editor).toHaveAttribute('tabindex', '-1');
     onChange.mockClear();
@@ -217,6 +225,105 @@ describe('Sender Slot Component', () => {
     rerender(<Sender slotConfig={slotConfig} onSubmit={onSubmit} />);
     fireEvent.keyDown(editor, { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables built-in slots and restores them without losing edits', async () => {
+    const slotConfig = [contentSlotConfigWithValue, inputSlotConfigWithValue, selectSlotConfig];
+    const onChange = jest.fn();
+    const onSubmit = jest.fn();
+    const ref = createRef<SenderRef>();
+    const { container, getByText, getByPlaceholderText, queryByText, rerender } = render(
+      <Sender ref={ref} slotConfig={slotConfig} onChange={onChange} onSubmit={onSubmit} />,
+    );
+    const content = container.querySelector('.ant-sender-slot-content[data-slot-key="content2"]')!;
+    const input = getByPlaceholderText('Enter input 2') as HTMLInputElement;
+    const select = container.querySelector('[data-placeholder="Select option"]')!;
+    const editor = ref.current!.inputElement as HTMLElement;
+
+    content.textContent = 'Edited content';
+    fireEvent.input(content);
+    fireEvent.change(input, { target: { value: 'Edited input' } });
+
+    rerender(
+      <Sender ref={ref} slotConfig={slotConfig} disabled onChange={onChange} onSubmit={onSubmit} />,
+    );
+    expect(content).toHaveAttribute('contenteditable', 'false');
+    expect(input).toBeDisabled();
+    expect(input).toHaveAttribute('tabindex', '-1');
+    expect(content).toHaveTextContent('Edited content');
+    expect(input.value).toBe('Edited input');
+    onChange.mockClear();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(select);
+    expect(queryByText('B')).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(<Sender ref={ref} slotConfig={slotConfig} onChange={onChange} onSubmit={onSubmit} />);
+    expect(content).toHaveAttribute('contenteditable', 'true');
+    expect(input).not.toBeDisabled();
+    expect(input).toHaveAttribute('tabindex', '0');
+    expect(content).toHaveTextContent('Edited content');
+    expect(input.value).toBe('Edited input');
+    fireEvent.change(input, { target: { value: 'Enabled input' } });
+    fireEvent.click(select);
+    fireEvent.click(await waitFor(() => getByText('B')));
+    expect(input.value).toBe('Enabled input');
+    expect(select).toHaveTextContent('B');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps initially disabled built-in slots disabled without affecting custom slots', () => {
+    const slotConfig = [contentSlotConfig, inputSlotConfig, selectSlotConfig, customSlotConfig];
+    const onSubmit = jest.fn();
+    const { container, getByPlaceholderText, queryByText, getByTestId, rerender } = render(
+      <Sender slotConfig={slotConfig} disabled onSubmit={onSubmit} />,
+    );
+    const content = container.querySelector('.ant-sender-slot-content')!;
+    const input = getByPlaceholderText('Enter input');
+    const select = container.querySelector('[data-placeholder="Select option"]')!;
+    expect(content).toHaveAttribute('contenteditable', 'false');
+    expect(input).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(select);
+    expect(queryByText('B')).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(getByTestId('custom-btn')).not.toBeDisabled();
+    rerender(<Sender slotConfig={slotConfig} onSubmit={onSubmit} />);
+    expect(content).toHaveAttribute('contenteditable', 'true');
+    expect(input).not.toBeDisabled();
+  });
+
+  it('ignores selection from a menu opened just before disabling', async () => {
+    const slotConfig = [selectSlotConfig];
+    const onChange = jest.fn();
+    const { container, getByText, queryByText, rerender } = render(
+      <Sender slotConfig={slotConfig} onChange={onChange} />,
+    );
+    const select = container.querySelector('[data-placeholder="Select option"]')!;
+    fireEvent.click(select);
+    await waitFor(() => getByText('B'));
+    rerender(<Sender slotConfig={slotConfig} disabled onChange={onChange} />);
+    onChange.mockClear();
+    const option = queryByText('B');
+    if (option) fireEvent.click(option);
+    expect(select).not.toHaveTextContent('B');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps an initially disabled empty skill non-editable until enabled', () => {
+    const slotConfig: SlotConfigType[] = [];
+    const skill = { value: 'test-skill', title: 'Test Skill' };
+    const { container, rerender } = render(
+      <Sender slotConfig={slotConfig} skill={skill} placeholder="Enter text" disabled />,
+    );
+    const skillDom = container.querySelector('.ant-sender-skill-empty')!;
+    expect(skillDom).toHaveAttribute('contenteditable', 'false');
+    rerender(<Sender slotConfig={slotConfig} skill={skill} placeholder="Enter text" />);
+    expect(skillDom).toHaveAttribute('contenteditable', 'true');
+    rerender(<Sender slotConfig={slotConfig} skill={skill} placeholder="Enter text" disabled />);
+    expect(skillDom).toHaveAttribute('contenteditable', 'false');
   });
 
   it('should render all slot types correctly', async () => {
