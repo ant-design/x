@@ -58,6 +58,42 @@ export function fillWindowEnv(window: Window | DOMWindow) {
     value: util.TextDecoder,
   });
 
+  // happy-dom has no text layout engine (textarea.scrollHeight is always 0),
+  // while antd >= 6.7.5 sets `border: var(--ant-line-width) none transparent`
+  // on borderless inputs. Returning resolved pixel padding/border widths when
+  // scrollHeight is 0 makes @rc-component/textarea subtract padding from 0 and
+  // emit negative inline heights (e.g. `height: -54px`). Align zero-layout
+  // textarea box metrics with jsdom so autoSize does not produce negative sizes.
+  const originalGetComputedStyle = win.getComputedStyle;
+  if (originalGetComputedStyle) {
+    win.getComputedStyle = (elt: Element, pseudoElt?: string | null) => {
+      const style = originalGetComputedStyle.call(win, elt, pseudoElt);
+      if (!pseudoElt && elt?.tagName === 'TEXTAREA' && (elt as HTMLElement).scrollHeight === 0) {
+        const originGetPropertyValue = style.getPropertyValue.bind(style);
+        return new Proxy(style, {
+          get(target, prop, receiver) {
+            if (prop === 'getPropertyValue') {
+              return (name: string) => {
+                if (
+                  name === 'padding-top' ||
+                  name === 'padding-bottom' ||
+                  name === 'border-top-width' ||
+                  name === 'border-bottom-width'
+                ) {
+                  return '';
+                }
+                return originGetPropertyValue(name);
+              };
+            }
+            const value = Reflect.get(target, prop, receiver);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    };
+  }
+
   setupStreamsPolyfill(win);
 }
 
