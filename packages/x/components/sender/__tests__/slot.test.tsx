@@ -191,10 +191,13 @@ describe('Sender Slot Component', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
 
-    rerender(<Sender slotConfig={slotConfig} />);
+    rerender(<Sender slotConfig={slotConfig} onChange={onChange} onSubmit={onSubmit} />);
     expect(editor).toHaveAttribute('contenteditable', 'true');
     expect(editor).toHaveAttribute('tabindex', '0');
     expect(editor).not.toHaveAttribute('aria-disabled');
+    onChange.mockClear();
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the editor disabled after starting a composition', () => {
@@ -325,6 +328,41 @@ describe('Sender Slot Component', () => {
     rerender(<Sender slotConfig={slotConfig} skill={skill} placeholder="Enter text" disabled />);
     expect(skillDom).toHaveAttribute('contenteditable', 'false');
   });
+
+  it.each([true, false])(
+    'blocks skill removal while Sender is disabled (initially disabled: %s)',
+    (initiallyDisabled) => {
+      const slotConfig: SlotConfigType[] = [];
+      const onChange = jest.fn();
+      const onClose = jest.fn();
+      const skill = { value: 'test-skill', title: 'Test Skill', closable: { onClose } };
+      const { getByRole, queryByText, rerender } = render(
+        <Sender
+          slotConfig={slotConfig}
+          skill={skill}
+          onChange={onChange}
+          disabled={initiallyDisabled}
+        />,
+      );
+      const close = getByRole('button', { name: 'Close skill' });
+      rerender(<Sender slotConfig={slotConfig} skill={skill} onChange={onChange} disabled />);
+      onChange.mockClear();
+      fireEvent.click(close);
+      expect(queryByText('Test Skill')).toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(close).toHaveAttribute('aria-disabled', 'true');
+      expect(close).toHaveAttribute('tabindex', '-1');
+
+      rerender(<Sender slotConfig={slotConfig} skill={skill} onChange={onChange} />);
+      expect(close).not.toHaveAttribute('aria-disabled', 'true');
+      expect(close).toHaveAttribute('tabindex', '0');
+      fireEvent.click(close);
+      expect(queryByText('Test Skill')).not.toBeInTheDocument();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('should render all slot types correctly', async () => {
     const onChange = jest.fn();

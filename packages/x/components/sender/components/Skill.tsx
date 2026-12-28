@@ -2,6 +2,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import { Tooltip } from 'antd';
 import { clsx } from 'clsx';
 import React, { useMemo } from 'react';
+import { SenderContext } from '../context';
 import type { SkillType } from '../interface';
 
 interface ClosableConfig {
@@ -23,6 +24,7 @@ const Skill: React.FC<SkillProps> = ({
   value,
 }) => {
   const componentCls = `${prefixCls}-skill`;
+  const { disabled } = React.useContext(SenderContext);
 
   const closeNode = useMemo(() => {
     if (!closable) {
@@ -30,9 +32,10 @@ const Skill: React.FC<SkillProps> = ({
     }
 
     const config: ClosableConfig = typeof closable === 'boolean' ? {} : closable;
+    const closeDisabled = disabled || config.disabled;
 
     const handleClose: React.MouseEventHandler<HTMLDivElement> = (event) => {
-      if (config.disabled) {
+      if (closeDisabled) {
         return;
       }
       event.stopPropagation();
@@ -48,19 +51,20 @@ const Skill: React.FC<SkillProps> = ({
     const closeNode = (
       <div
         className={clsx(`${componentCls}-close`, {
-          [`${componentCls}-close-disabled`]: config.disabled,
+          [`${componentCls}-close-disabled`]: closeDisabled,
         })}
         onClick={handleClose}
         role="button"
         aria-label="Close skill"
-        tabIndex={0}
+        aria-disabled={closeDisabled}
+        tabIndex={closeDisabled ? -1 : 0}
       >
         {closeIcon}
       </div>
     );
 
     return closeNode;
-  }, [closable, removeSkill]);
+  }, [closable, disabled, removeSkill]);
 
   const mergeTitle = title || value;
   const titleNode = toolTip ? <Tooltip {...toolTip}>{mergeTitle}</Tooltip> : mergeTitle;
