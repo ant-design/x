@@ -30,7 +30,11 @@ class XNotification {
     uuid += 1;
     const mergeKey = tag || `x_notification_${uuid}`;
     const notification: Notification = new globalThis.Notification(title, config || {});
-    const close = notification.close.bind(notification);
+    let closeRequested = false;
+    const close = () => {
+      closeRequested = true;
+      notification.close();
+    };
 
     // The browser queues the show event. Reserve the tag before another open or close.
     const entry = { close };
@@ -48,6 +52,8 @@ class XNotification {
     };
 
     notification.onshow = (event) => {
+      // Browsers can ignore close() while the notification is still loading.
+      if (closeRequested) notification.close();
       onShow?.(event);
     };
 
