@@ -80,6 +80,24 @@ describe('XNotification', () => {
       expect(mockFn).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps explicit tags separate from untagged notifications', () => {
+      jest.isolateModules(() => {
+        const api = require('../index').default;
+        api.open({ title: 'Tagged', tag: 'x_notification_2' });
+        api.open({ title: 'Untagged' });
+        const [tagged, untagged] = mockFn.mock.results.map(({ value }) => value);
+        tagged.show();
+        untagged.show();
+
+        api.close(['x_notification_2']);
+        expect(tagged.visible).toBe(false);
+        expect(untagged.visible).toBe(true);
+
+        api.close();
+        expect(untagged.visible).toBe(false);
+      });
+    });
+
     it('closes a pending tag when it is shown without closing other tags', async () => {
       const onClose = jest.fn();
       notification.open({ title: 'Pending', tag: 'pending', onClose });

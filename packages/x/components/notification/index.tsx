@@ -2,10 +2,8 @@ import { useState } from 'react';
 import warning from '../_util/warning';
 import type { useNotificationType, XNotificationOpenArgs } from './interface';
 
-let uuid = 0;
-
 class XNotification {
-  private static permissionMap = new Map<string, Pick<Notification, 'close'>>();
+  private static permissionMap = new Map<string | symbol, Pick<Notification, 'close'>>();
   static permissible: boolean;
   constructor() {
     XNotification.permissible = !!globalThis?.Notification;
@@ -27,8 +25,7 @@ class XNotification {
     if (!XNotification.permissible) return;
     const { title, tag, onClick, duration, onClose, onError, onShow, ...config } = arg || {};
     if (tag && XNotification.permissionMap.has(tag)) return;
-    uuid += 1;
-    const mergeKey = tag || `x_notification_${uuid}`;
+    const mergeKey = tag || Symbol();
     const notification: Notification = new globalThis.Notification(title, config || {});
     let closeRequested = false;
     const close = () => {
@@ -100,14 +97,11 @@ class XNotification {
   }
   public close(tags?: string[]): void {
     if (!XNotification.permissible) return;
-    Array.from(XNotification.permissionMap.keys()).forEach((key) => {
-      if (tags === undefined) {
-        XNotification.permissionMap.get(key)?.close?.();
+    for (const [key, entry] of Array.from(XNotification.permissionMap)) {
+      if (tags === undefined || (typeof key === 'string' && tags.includes(key))) {
+        entry.close();
       }
-      if (tags?.includes(key)) {
-        XNotification.permissionMap.get(key)?.close?.();
-      }
-    });
+    }
   }
 }
 
