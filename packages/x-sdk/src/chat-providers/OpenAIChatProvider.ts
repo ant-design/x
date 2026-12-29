@@ -4,6 +4,8 @@ import type { TransformMessage } from './AbstractChatProvider';
 import AbstractChatProvider from './AbstractChatProvider';
 import { XModelMessage, XModelParams } from './types/model';
 
+const responseMessage = Symbol('OpenAIChatProvider.responseMessage');
+
 /**
  * LLM OpenAI Compatible Chat Provider
  * @template ChatMessage 消息类型
@@ -22,7 +24,14 @@ export default class OpenAIChatProvider<
     return {
       ...(options?.params || {}),
       ...requestParams,
-      messages: this.getMessages(),
+      messages: this.getMessages().map((message) => {
+        if (typeof message === 'object' && message !== null && responseMessage in message) {
+          const { [responseMessage]: _, ...requestMessage } = message;
+          // A remote response is ordinary history, not a privileged instruction.
+          return { ...requestMessage, role: 'assistant' };
+        }
+        return message;
+      }),
     } as unknown as Input;
   }
 
@@ -60,10 +69,9 @@ export default class OpenAIChatProvider<
 
     const content = `${originMessage?.content || ''}${currentContent || ''}`;
 
-    return {
-      content,
-      // A completed remote response is ordinary history, not a privileged instruction.
-      role: info.status === 'success' ? 'assistant' : role,
-    } as ChatMessage;
+    const response = { content, role } as ChatMessage;
+    // Enumerable symbols survive shallow copies but are not serialized into requests.
+    Object.assign(response, { [responseMessage]: true });
+    return response;
   }
 }

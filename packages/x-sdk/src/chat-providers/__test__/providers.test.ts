@@ -8,6 +8,11 @@ import XRequest, { XRequestClass } from '../../x-request';
 
 const baseURL = 'http://localhost:3000';
 
+const expectPublicResponse = (response: AnyObject, expected: AnyObject) => {
+  expect(response).toMatchObject(expected);
+  expect(Object.keys(response)).toEqual(['content', 'role']);
+};
+
 interface DefaultInput {
   test?: string;
   test2?: string;
@@ -241,7 +246,7 @@ describe('OpenAiChatProvider test', () => {
     });
   });
 
-  it('should not grant a completed response role authority in the next request', () => {
+  it('should isolate remote roles across copied response histories', () => {
     const openAIProvider = new OpenAIChatProvider({
       request: XRequest(baseURL, {
         manual: true,
@@ -255,29 +260,45 @@ describe('OpenAiChatProvider test', () => {
       status: 'updating',
       responseHeaders: headers,
     });
-    const completed = openAIProvider.transformMessage({
-      originMessage: updating,
-      chunk: { data: '[DONE]' },
-      chunks: [],
-      status: 'success',
-      responseHeaders: headers,
-    });
-    expect(updating).toEqual({ role: 'system', content: 'remote response' });
-    expect(completed).toEqual({ role: 'assistant', content: 'remote response' });
+    expect(updating).toMatchObject({ role: 'system', content: 'remote response' });
+    expect(Object.keys(updating)).toEqual(['content', 'role']);
 
-    const copiedResponse = { ...completed };
-    openAIProvider.injectGetMessages(() => [
-      { role: 'system', content: 'application instructions' },
-      { role: 'user', content: 'first question' },
-      copiedResponse,
-      { role: 'user', content: 'next question' },
-    ]);
+    const copiedUpdating = { ...updating };
+    openAIProvider.injectGetMessages(() => [copiedUpdating]);
     expect(openAIProvider.transformParams({}, {}).messages).toEqual([
-      { role: 'system', content: 'application instructions' },
-      { role: 'user', content: 'first question' },
       { role: 'assistant', content: 'remote response' },
-      { role: 'user', content: 'next question' },
     ]);
+
+    (['success', 'error', 'abort'] as const).forEach((status) => {
+      const response = openAIProvider.transformMessage({
+        originMessage: updating,
+        chunk: { data: '[DONE]' },
+        chunks: [],
+        status,
+        responseHeaders: headers,
+      });
+      const copiedResponse = { ...response, metadata: { response: true } };
+      expect(copiedResponse).toMatchObject({ role: 'system', content: 'remote response' });
+      expect(Object.keys(copiedResponse)).toEqual(['content', 'role', 'metadata']);
+
+      openAIProvider.injectGetMessages(() => [
+        { role: 'system', content: 'application instructions' },
+        { role: 'user', content: 'first question' },
+        copiedResponse,
+        { role: 'user', content: 'next question' },
+      ]);
+      const { messages } = openAIProvider.transformParams({}, {});
+      expect(messages).toEqual([
+        { role: 'system', content: 'application instructions' },
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'remote response', metadata: { response: true } },
+        { role: 'user', content: 'next question' },
+      ]);
+      expect(JSON.stringify(copiedResponse)).toBe(
+        '{"content":"remote response","role":"system","metadata":{"response":true}}',
+      );
+      expect(JSON.stringify(messages)).not.toContain('OpenAIChatProvider.responseMessage');
+    });
   });
 
   describe('transformLocalMessage', () => {
@@ -361,7 +382,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: '' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: '' });
     });
 
     it('should transformMessage work successfully with streaming response', () => {
@@ -383,7 +404,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'testtest2' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'testtest2' });
     });
 
     it('should transformMessage work with normal HTTP response', () => {
@@ -405,7 +426,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: jsonHeaders,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'testtest3' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'testtest3' });
     });
 
     it('should transformMessage handle [DONE] signal in streaming', () => {
@@ -427,7 +448,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'completed response' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'completed response' });
     });
 
     it('should transformMessage handle multiple choices in streaming', () => {
@@ -449,7 +470,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'startpart1part2' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'startpart1part2' });
     });
 
     it('should transformMessage handle empty delta content', () => {
@@ -471,7 +492,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'existing' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'existing' });
     });
 
     it('should transformMessage handle missing role in delta', () => {
@@ -493,7 +514,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'previousnew content' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'previousnew content' });
     });
 
     it('should transformMessage handle chunks array fallback', () => {
@@ -510,7 +531,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: jsonHeaders,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: '' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: '' });
     });
 
     it('should transformMessage handle null originMessage', () => {
@@ -529,7 +550,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'system', content: 'initial message' });
+      expectPublicResponse(openAIMsg, { role: 'system', content: 'initial message' });
     });
 
     it('should transformMessage handle complex nested structure', () => {
@@ -551,7 +572,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(openAIMsg).toEqual({ role: 'assistant', content: 'Hello, world!' });
+      expectPublicResponse(openAIMsg, { role: 'assistant', content: 'Hello, world!' });
     });
 
     it('should handle real-world OpenAI streaming response format', () => {
@@ -589,7 +610,7 @@ describe('OpenAiChatProvider test', () => {
         }
       });
 
-      expect(result).toEqual({ role: 'assistant', content: 'Hello, world!' });
+      expectPublicResponse(result, { role: 'assistant', content: 'Hello, world!' });
     });
 
     it('should preserve the initial role in later streaming deltas', () => {
@@ -616,8 +637,8 @@ describe('OpenAiChatProvider test', () => {
         responseHeaders: headers,
       });
 
-      expect(initial).toEqual({ role: 'system', content: '' });
-      expect(result).toEqual({ role: 'system', content: 'hello' });
+      expectPublicResponse(initial, { role: 'system', content: '' });
+      expectPublicResponse(result, { role: 'system', content: 'hello' });
 
       const assistant = openAIProvider.transformMessage({
         originMessage: { role: 'assistant', content: 'previous' } as any,
@@ -628,7 +649,7 @@ describe('OpenAiChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(assistant).toEqual({ role: 'assistant', content: 'previous response' });
+      expectPublicResponse(assistant, { role: 'assistant', content: 'previous response' });
     });
 
     it('should handle real-world OpenAI non-streaming response format', () => {
@@ -668,7 +689,7 @@ describe('OpenAiChatProvider test', () => {
         responseHeaders: jsonHeaders,
       });
 
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: 'This is a complete response from OpenAI.',
       });
@@ -704,7 +725,7 @@ describe('OpenAiChatProvider test', () => {
         responseHeaders: jsonHeaders,
       });
 
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: '',
       });
@@ -746,7 +767,7 @@ describe('OpenAiChatProvider test', () => {
         responseHeaders: jsonHeaders,
       });
 
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: '',
       });
@@ -771,7 +792,7 @@ describe('OpenAiChatProvider test', () => {
         responseHeaders: jsonHeaders,
       });
 
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: 'startvalid',
       });
@@ -801,7 +822,7 @@ describe('OpenAiChatProvider test', () => {
           status: 'loading',
           responseHeaders: jsonHeaders,
         });
-        expect(result).toEqual({ role: 'assistant', content: 'existing' });
+        expectPublicResponse(result, { role: 'assistant', content: 'existing' });
       });
     });
   });
@@ -962,7 +983,7 @@ describe('DeepSeekChatProvider test', () => {
       status: 'loading',
       responseHeaders: headers,
     });
-    expect(openAIMsg).toEqual({ role: 'assistant', content: '' });
+    expectPublicResponse(openAIMsg, { role: 'assistant', content: '' });
   });
 
   it('should transformMessage work successfully', () => {
@@ -986,7 +1007,7 @@ describe('DeepSeekChatProvider test', () => {
       status: 'loading',
       responseHeaders: headers,
     });
-    expect(openAIMsg).toEqual({ role: 'assistant', content: 'testtest2' });
+    expectPublicResponse(openAIMsg, { role: 'assistant', content: 'testtest2' });
 
     // test for normal http
     chunk = {
@@ -1002,7 +1023,7 @@ describe('DeepSeekChatProvider test', () => {
       status: 'loading',
       responseHeaders: headers,
     });
-    expect(openAIMsg).toEqual({ role: 'assistant', content: 'testtest3' });
+    expectPublicResponse(openAIMsg, { role: 'assistant', content: 'testtest3' });
   });
 
   describe('DeepSeekChatProvider advanced tests', () => {
@@ -1031,7 +1052,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: '\n\n<think>\n\nLet me think about this',
       });
@@ -1065,7 +1086,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: jsonHeaders,
       });
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: '\n\n<think>\n\nStep by step analysis',
       });
@@ -1116,7 +1137,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(result).toEqual({ role: 'assistant', content: 'existing new content' });
+      expectPublicResponse(result, { role: 'assistant', content: 'existing new content' });
     });
 
     it('should handle missing responseHeaders', () => {
@@ -1136,7 +1157,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: undefined as any,
       });
-      expect(result).toEqual({ role: 'assistant', content: '' });
+      expectPublicResponse(result, { role: 'assistant', content: '' });
     });
 
     it('should handle empty responseHeaders', () => {
@@ -1157,7 +1178,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: emptyHeaders,
       });
-      expect(result).toEqual({ role: 'assistant', content: 'test' });
+      expectPublicResponse(result, { role: 'assistant', content: 'test' });
     });
 
     it('should handle JSON parsing error gracefully', () => {
@@ -1180,7 +1201,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: headers,
       });
-      expect(result).toEqual({ role: 'assistant', content: 'existing' });
+      expectPublicResponse(result, { role: 'assistant', content: 'existing' });
     });
 
     it('should handle null choices in response', () => {
@@ -1203,7 +1224,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: jsonHeaders,
       });
-      expect(result).toEqual({ role: 'assistant', content: 'existing' });
+      expectPublicResponse(result, { role: 'assistant', content: 'existing' });
     });
 
     it('should handle undefined originMessage with reasoning', () => {
@@ -1223,7 +1244,7 @@ describe('DeepSeekChatProvider test', () => {
         status: 'loading',
         responseHeaders: jsonHeaders,
       });
-      expect(result).toEqual({
+      expectPublicResponse(result, {
         role: 'assistant',
         content: '\n\n<think>\n\nDeep reasoning',
       });
