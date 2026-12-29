@@ -3,6 +3,8 @@ import { SSEFields } from '../x-stream';
 import type { TransformMessage } from './AbstractChatProvider';
 import AbstractChatProvider from './AbstractChatProvider';
 import { XModelMessage, XModelParams } from './types/model';
+
+const responseMessage = new WeakSet<object>();
 /**
  * LLM OpenAI Compatible Chat Provider
  * @template ChatMessage 消息类型
@@ -21,7 +23,11 @@ export default class OpenAIChatProvider<
     return {
       ...(options?.params || {}),
       ...requestParams,
-      messages: this.getMessages(),
+      messages: this.getMessages().map((message) =>
+        typeof message === 'object' && message !== null && responseMessage.has(message as object)
+          ? { ...message, role: 'assistant' }
+          : message,
+      ),
     } as unknown as Input;
   }
 
@@ -59,9 +65,11 @@ export default class OpenAIChatProvider<
 
     const content = `${originMessage?.content || ''}${currentContent || ''}`;
 
-    return {
+    const response = {
       content,
       role,
     } as ChatMessage;
+    responseMessage.add(response);
+    return response;
   }
 }
