@@ -325,6 +325,81 @@ describe('useXChat', () => {
     ]);
   });
 
+  describe('message ids', () => {
+    const answer = (query: string) => `answer to ${query}`;
+
+    const createChat = (config: Partial<XChatConfig<any, any, any, any>>) => {
+      const ref = React.createRef<any>();
+      const provider = new DefaultChatProvider<any, any, any>({
+        request: XRequest('http://localhost:8000/', {
+          manual: true,
+          fetch: async (_, options) =>
+            new Response(JSON.stringify(answer(options.params?.query)), {
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        }),
+      });
+      const { unmount } = render(
+        <Demo ref={ref} provider={provider} requestPlaceholder="loading" {...config} />,
+      );
+      const ask = async (query: string) => {
+        ref.current.onRequest({ query });
+        await waitFakeTimer();
+      };
+      return { ref, ask, unmount };
+    };
+
+    const expectUniqueIds = (messages: { id: string }[]) => {
+      expect(new Set(messages.map(({ id }) => id)).size).toBe(messages.length);
+    };
+
+    it('keeps earlier answers when the same conversation is mounted again', async () => {
+      const conversationKey = 'conversation-remount';
+      const first = createChat({ conversationKey });
+      await waitFakeTimer();
+      await first.ask('one');
+      first.unmount();
+
+      const second = createChat({ conversationKey });
+      await waitFakeTimer();
+      await second.ask('two');
+
+      const { messages } = second.ref.current;
+      expect(messages.map((info: any) => info.message)).toEqual([
+        { query: 'one' },
+        answer('one'),
+        { query: 'two' },
+        answer('two'),
+      ]);
+      expectUniqueIds(messages);
+      chatMessagesStoreHelper.delete(conversationKey);
+    });
+
+    it('does not reuse the ids of restored messages', async () => {
+      // The history contains all ids that were used so far and the ones that would come next
+      const saved = createChat({});
+      await waitFakeTimer();
+      await saved.ask('one');
+      const lastIndex = Number(saved.ref.current.messages[1].id.replace('msg_', ''));
+      const defaultMessages = Array.from({ length: lastIndex + 4 }, (_, index) => ({
+        id: `msg_${index}`,
+        message: `history ${index}`,
+      }));
+
+      const restored = createChat({ defaultMessages });
+      await waitFakeTimer();
+      await restored.ask('two');
+
+      const { messages } = restored.ref.current;
+      expect(messages.map((info: any) => info.message)).toEqual([
+        ...defaultMessages.map(({ message }) => message),
+        { query: 'two' },
+        answer('two'),
+      ]);
+      expectUniqueIds(messages);
+    });
+  });
+
   it('should chat messages store(dep conversationKey) work successfully', async () => {
     renderHook(() =>
       useXChat<string, ChatInput, any, any>({

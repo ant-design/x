@@ -84,6 +84,10 @@ function toArray<T>(item: T | T[]): T[] {
 const IsRequestingMap = new Map<ConversationKey, boolean>();
 const generateConversationKey = () => Symbol('ConversationKey');
 
+// Shared by all hooks: messages are kept by conversationKey and outlive the component,
+// so a counter per component would hand out the same ids again after a remount.
+let messageIndex = 0;
+
 export default function useXChat<
   ChatMessage extends SimpleType = string,
   ParsedMessage extends SimpleType = ChatMessage,
@@ -100,7 +104,6 @@ export default function useXChat<
   } = config;
 
   // ========================= Agent Messages =========================
-  const idRef = React.useRef(0);
   const requestHandlerRef =
     React.useRef<AbstractXRequestClass<Input, Output, ChatMessage>>(undefined);
   const [isRequesting, setIsRequesting] = useState<boolean>(false);
@@ -146,15 +149,19 @@ export default function useXChat<
   }, conversationKey);
 
   const createMessage = (message: ChatMessage, status: MessageStatus, extraInfo?: AnyObject) => {
+    // Skip ids that are already used by restored messages, e.g. history from defaultMessages
+    while (getMessages().some((info) => info.id === `msg_${messageIndex}`)) {
+      messageIndex += 1;
+    }
     const msg: MessageInfo<ChatMessage> = {
-      id: `msg_${idRef.current}`,
+      id: `msg_${messageIndex}`,
       message,
       status,
     };
     if (extraInfo) {
       msg.extraInfo = extraInfo;
     }
-    idRef.current += 1;
+    messageIndex += 1;
 
     return msg;
   };
