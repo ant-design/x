@@ -150,7 +150,8 @@ export default function useXChat<
 
   const createMessage = (message: ChatMessage, status: MessageStatus, extraInfo?: AnyObject) => {
     // Skip ids that are already used by restored messages, e.g. history from defaultMessages
-    while (getMessages().some((info) => info.id === `msg_${messageIndex}`)) {
+    const usedIds = new Set(getMessages().map((info) => info.id));
+    while (usedIds.has(`msg_${messageIndex}`)) {
       messageIndex += 1;
     }
     const msg: MessageInfo<ChatMessage> = {
