@@ -5,7 +5,7 @@ import type { useNotificationType, XNotificationOpenArgs } from './interface';
 let uuid = 0;
 
 class XNotification {
-  private static permissionMap: Map<string, any> = new Map();
+  private static permissionMap = new Map<string, Pick<Notification, 'close'>>();
   static permissible: boolean;
   constructor() {
     XNotification.permissible = !!globalThis?.Notification;
@@ -32,29 +32,32 @@ class XNotification {
     const notification: Notification = new globalThis.Notification(title, config || {});
     const close = notification.close.bind(notification);
 
-    if (typeof duration === 'number') {
-      const timeoutId = setTimeout(() => {
-        clearTimeout(timeoutId);
-        close();
-      }, duration * 1000);
-    }
+    // The browser queues the show event. Reserve the tag before another open or close.
+    const entry = { close };
+    XNotification.permissionMap.set(mergeKey, entry);
+    const timeoutId = typeof duration === 'number' ? setTimeout(close, duration * 1000) : undefined;
+    const release = () => {
+      clearTimeout(timeoutId);
+      if (XNotification.permissionMap.get(mergeKey) === entry) {
+        XNotification.permissionMap.delete(mergeKey);
+      }
+    };
+
     notification.onclick = (event) => {
       onClick?.(event, close);
     };
 
     notification.onshow = (event) => {
       onShow?.(event);
-      XNotification.permissionMap.set(mergeKey, {
-        close,
-      });
     };
 
     notification.onclose = (event) => {
+      release();
       onClose?.(event);
-      XNotification.permissionMap.delete(mergeKey);
     };
 
     notification.onerror = (event) => {
+      release();
       onError?.(event);
     };
   }
