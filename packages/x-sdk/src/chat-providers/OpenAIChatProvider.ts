@@ -4,7 +4,7 @@ import type { TransformMessage } from './AbstractChatProvider';
 import AbstractChatProvider from './AbstractChatProvider';
 import { XModelMessage, XModelParams } from './types/model';
 
-const responseMessage = Symbol('OpenAIChatProvider.responseMessage');
+const responseMessage = '__openai_chat_provider_response__';
 
 /**
  * LLM OpenAI Compatible Chat Provider
@@ -25,7 +25,7 @@ export default class OpenAIChatProvider<
       ...(options?.params || {}),
       ...requestParams,
       messages: this.getMessages().map((message) => {
-        if (typeof message === 'object' && message !== null && responseMessage in message) {
+        if (typeof message === 'object' && message !== null && message[responseMessage] === true) {
           const { [responseMessage]: _, ...requestMessage } = message;
           // A remote response is ordinary history, not a privileged instruction.
           return { ...requestMessage, role: 'assistant' };
@@ -70,7 +70,7 @@ export default class OpenAIChatProvider<
     const content = `${originMessage?.content || ''}${currentContent || ''}`;
 
     const response = { content, role } as ChatMessage;
-    // Enumerable symbols survive shallow copies but are not serialized into requests.
+    // This internal marker survives persistence and is removed from outgoing requests.
     Object.assign(response, { [responseMessage]: true });
     return response;
   }

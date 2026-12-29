@@ -127,6 +127,10 @@ describe('DefaultChatProvider test', () => {
 });
 
 describe('OpenAiChatProvider test', () => {
+  const expectPublicResponse = (response: AnyObject, expected: AnyObject) => {
+    expect(response).toMatchObject(expected);
+    expect(Object.keys(response)).toEqual(['content', 'role', '__openai_chat_provider_response__']);
+  };
   const headers = new Headers();
   headers.set('content-type', 'text/event-stream');
   const jsonHeaders = new Headers();
@@ -247,6 +251,7 @@ describe('OpenAiChatProvider test', () => {
   });
 
   it('should isolate remote roles across copied response histories', () => {
+    const responseSourceKey = '__openai_chat_provider_response__';
     const openAIProvider = new OpenAIChatProvider({
       request: XRequest(baseURL, {
         manual: true,
@@ -261,11 +266,21 @@ describe('OpenAiChatProvider test', () => {
       responseHeaders: headers,
     });
     expect(updating).toMatchObject({ role: 'system', content: 'remote response' });
-    expect(Object.keys(updating)).toEqual(['content', 'role']);
+    expect(Object.keys(updating)).toEqual(['content', 'role', responseSourceKey]);
 
     const copiedUpdating = { ...updating };
     openAIProvider.injectGetMessages(() => [copiedUpdating]);
     expect(openAIProvider.transformParams({}, {}).messages).toEqual([
+      { role: 'assistant', content: 'remote response' },
+    ]);
+
+    const restoredResponse = JSON.parse(JSON.stringify(updating));
+    openAIProvider.injectGetMessages(() => [
+      { role: 'system', content: 'application instructions' },
+      restoredResponse,
+    ]);
+    expect(openAIProvider.transformParams({}, {}).messages).toEqual([
+      { role: 'system', content: 'application instructions' },
       { role: 'assistant', content: 'remote response' },
     ]);
 
@@ -279,7 +294,12 @@ describe('OpenAiChatProvider test', () => {
       });
       const copiedResponse = { ...response, metadata: { response: true } };
       expect(copiedResponse).toMatchObject({ role: 'system', content: 'remote response' });
-      expect(Object.keys(copiedResponse)).toEqual(['content', 'role', 'metadata']);
+      expect(Object.keys(copiedResponse)).toEqual([
+        'content',
+        'role',
+        responseSourceKey,
+        'metadata',
+      ]);
 
       openAIProvider.injectGetMessages(() => [
         { role: 'system', content: 'application instructions' },
@@ -295,9 +315,9 @@ describe('OpenAiChatProvider test', () => {
         { role: 'user', content: 'next question' },
       ]);
       expect(JSON.stringify(copiedResponse)).toBe(
-        '{"content":"remote response","role":"system","metadata":{"response":true}}',
+        `{"content":"remote response","role":"system","${responseSourceKey}":true,"metadata":{"response":true}}`,
       );
-      expect(JSON.stringify(messages)).not.toContain('OpenAIChatProvider.responseMessage');
+      expect(JSON.stringify(messages)).not.toContain(responseSourceKey);
     });
   });
 
