@@ -161,6 +161,64 @@ describe('ChatMessagesStore', () => {
       testStore.destroy();
     });
 
+    it('should preserve messages added while defaultMessages is loading', async () => {
+      let resolveDefaults!: (messages: { id: string; message: string }[]) => void;
+      const loadingStore = new ChatMessagesStore<{ id: string; message: string }>(
+        () =>
+          new Promise((resolve) => {
+            resolveDefaults = resolve;
+          }),
+      );
+      loadingStore.addMessage({ id: 'local', message: 'new request' });
+      resolveDefaults([
+        { id: 'history', message: 'restored history' },
+        { id: 'local', message: 'stale local copy' },
+      ]);
+      await Promise.resolve();
+      expect(loadingStore.getMessages()).toEqual([
+        { id: 'history', message: 'restored history' },
+        { id: 'local', message: 'new request' },
+      ]);
+      loadingStore.destroy();
+    });
+
+    it('should respect messages explicitly cleared while defaultMessages is loading', async () => {
+      let resolveDefaults!: (messages: { id: string; message: string }[]) => void;
+      const loadingStore = new ChatMessagesStore<{ id: string; message: string }>(
+        () =>
+          new Promise((resolve) => {
+            resolveDefaults = resolve;
+          }),
+      );
+      loadingStore.addMessage({ id: 'local', message: 'new request' });
+      loadingStore.setMessages([]);
+      resolveDefaults([{ id: 'history', message: 'restored history' }]);
+      await Promise.resolve();
+      expect(loadingStore.getMessages()).toEqual([]);
+      loadingStore.destroy();
+    });
+
+    it('should preserve messages added while defaultMessages rejects', async () => {
+      const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
+      let rejectDefaults!: (error: Error) => void;
+      const loadingStore = new ChatMessagesStore<{ id: string; message: string }>(
+        () =>
+          new Promise((_, reject) => {
+            rejectDefaults = reject;
+          }),
+      );
+      loadingStore.addMessage({ id: 'local', message: 'new request' });
+      rejectDefaults(new Error('Network error'));
+      await Promise.resolve();
+      expect(loadingStore.getMessages()).toEqual([{ id: 'local', message: 'new request' }]);
+      expect(consoleWarnSpy).toHaveBeenCalledWith(
+        'Failed to initialize messages:',
+        new Error('Network error'),
+      );
+      consoleWarnSpy.mockRestore();
+      loadingStore.destroy();
+    });
+
     it('should handle defaultMessages error when store is destroyed before completion', async () => {
       const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
       let rejectPromise: (error: Error) => void;
