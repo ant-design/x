@@ -4,7 +4,6 @@ import type { TransformMessage } from './AbstractChatProvider';
 import AbstractChatProvider from './AbstractChatProvider';
 import { XModelMessage, XModelParams } from './types/model';
 
-const responseMessage = new WeakSet<object>();
 /**
  * LLM OpenAI Compatible Chat Provider
  * @template ChatMessage 消息类型
@@ -23,11 +22,7 @@ export default class OpenAIChatProvider<
     return {
       ...(options?.params || {}),
       ...requestParams,
-      messages: this.getMessages().map((message) =>
-        typeof message === 'object' && message !== null && responseMessage.has(message as object)
-          ? { ...message, role: 'assistant' }
-          : message,
-      ),
+      messages: this.getMessages(),
     } as unknown as Input;
   }
 
@@ -65,11 +60,10 @@ export default class OpenAIChatProvider<
 
     const content = `${originMessage?.content || ''}${currentContent || ''}`;
 
-    const response = {
+    return {
       content,
-      role,
+      // A completed remote response is ordinary history, not a privileged instruction.
+      role: info.status === 'success' ? 'assistant' : role,
     } as ChatMessage;
-    responseMessage.add(response);
-    return response;
   }
 }
