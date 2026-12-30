@@ -5,53 +5,30 @@ class MockNotification {
   title: string;
   options?: NotificationOptions;
   close: jest.Mock;
+  visible = false;
   onclick: ((this: MockNotification, ev: Event) => any) | null;
-  _onclose: ((this: MockNotification, ev: Event) => any) | null;
-  private _onshow: ((this: Notification, ev: Event) => any) | null;
-  _onerror: ((this: Notification, ev: Event) => any) | null;
+  onclose: ((ev: Event) => void) | null = null;
+  onshow: ((ev: Event) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
   badge: string;
   static permission: NotificationPermission = 'default';
   constructor(title: string, options?: NotificationOptions) {
     this.title = title;
     this.options = options;
     this.close = jest.fn(() => {
-      const event = new Event('show');
-      this.onclose?.(event);
+      if (!this.visible) return;
+      this.visible = false;
+      Promise.resolve().then(() => this.onclose?.(new Event('close')));
     });
     this.onclick = null;
-    this._onclose = null;
-    this._onshow = null;
-    this._onerror = null;
     this.badge = '';
   }
 
-  get onshow(): (this: Notification, ev: Event) => any {
-    return this._onshow ?? (() => {});
-  }
-  set onshow(callback: (this: Notification, ev: Event) => any) {
-    this._onshow = callback;
-    if (this._onshow) {
-      const event = new Event('show');
-      this._onshow.call(this as unknown as Notification, event);
-    }
+  show() {
+    this.visible = true;
+    this.onshow?.(new Event('show'));
   }
 
-  get onclose(): (this: any, ev: Event) => any {
-    return this._onclose ?? (() => {});
-  }
-  set onclose(callback: (this: MockNotification, ev: Event) => any) {
-    this._onclose = callback;
-  }
-  get onerror(): (this: Notification, ev: Event) => any {
-    return this._onerror ?? (() => {});
-  }
-  set onerror(callback: (this: Notification, ev: Event) => any) {
-    this._onerror = callback;
-    if (this._onerror) {
-      const event = new Event('error');
-      this._onerror.call(this as unknown as Notification, event);
-    }
-  }
   static requestPermission() {
     const permission = Promise.resolve('granted');
     MockNotification.permission = 'granted';
@@ -70,7 +47,7 @@ describe('XNotification', () => {
     (XNotification as any).permissionMap = new Map();
   });
 
-  describe('open', () => {
+  describe('open and close', () => {
     let mockFn: jest.Mock;
     beforeEach(() => {
       mockFn = jest
@@ -81,15 +58,91 @@ describe('XNotification', () => {
       XNotification = require('../index').XNotification;
     });
 
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
     it('should create notification with title', () => {
       notification.open({ title: 'Test' });
       expect(globalThis.Notification).toHaveBeenCalledWith('Test', {});
     });
 
-    it('should not create duplicate notification with same key', () => {
-      notification.open({ title: 'Test', tag: 'test-tag' });
-      notification.open({ title: 'Test', tag: 'test-tag' });
-      expect(globalThis.Notification).toHaveBeenCalledTimes(1);
+    it('deduplicates tagged notifications before and after the show event', () => {
+      const onShow = jest.fn();
+      const open = () => notification.open({ title: 'Test', tag: 'test-tag', onShow });
+      open();
+      open();
+      expect(mockFn).toHaveBeenCalledTimes(1);
+
+      mockFn.mock.results[0].value.show();
+      expect(onShow).toHaveBeenCalledTimes(1);
+      open();
+      expect(mockFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps explicit tags separate from untagged notifications', () => {
+      jest.isolateModules(() => {
+        const api = require('../index').default;
+        api.open({ title: 'Tagged', tag: 'x_notification_2' });
+        api.open({ title: 'Untagged' });
+        const [tagged, untagged] = mockFn.mock.results.map(({ value }) => value);
+        tagged.show();
+        untagged.show();
+
+        api.close(['x_notification_2']);
+        expect(tagged.visible).toBe(false);
+        expect(untagged.visible).toBe(true);
+
+        api.close();
+        expect(untagged.visible).toBe(false);
+      });
+    });
+
+    it('closes a pending tag when it is shown without closing other tags', async () => {
+      const onClose = jest.fn();
+      notification.open({ title: 'Pending', tag: 'pending', onClose });
+      notification.open({ title: 'Other', tag: 'other' });
+      const [pending, other] = mockFn.mock.results.map(({ value }) => value);
+
+      notification.close(['pending']);
+      await Promise.resolve();
+      expect(onClose).not.toHaveBeenCalled();
+
+      pending.show();
+      other.show();
+      expect(pending.visible).toBe(false);
+      expect(other.visible).toBe(true);
+      await Promise.resolve();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      notification.open({ title: 'Again', tag: 'pending' });
+      expect(mockFn).toHaveBeenCalledTimes(3);
+    });
+
+    it('honors a duration that expires before the show event', async () => {
+      jest.useFakeTimers();
+      const onClose = jest.fn();
+      notification.open({ title: 'Pending', duration: 5, onClose });
+      const instance = mockFn.mock.results[0].value;
+
+      jest.advanceTimersByTime(5000);
+      await Promise.resolve();
+      expect(onClose).not.toHaveBeenCalled();
+      instance.show();
+      await Promise.resolve();
+      expect(instance.visible).toBe(false);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases a failed tag before retrying and ignores late close events', () => {
+      const retry = () => notification.open({ title: 'Retry', tag: 'retry' });
+      notification.open({ title: 'Pending', tag: 'retry', onError: retry });
+      const first = mockFn.mock.results[0].value;
+      first.onerror(new Event('error'));
+      expect(mockFn).toHaveBeenCalledTimes(2);
+
+      first.onclose(new Event('close'));
+      retry();
+      expect(mockFn).toHaveBeenCalledTimes(2);
     });
 
     it('should call onClick callback', () => {
@@ -106,19 +159,18 @@ describe('XNotification', () => {
       jest.useFakeTimers();
       notification.open({ title: 'Test', duration: 5 });
       const instance = (globalThis.Notification as unknown as jest.Mock).mock.results[0].value;
-      // 手动触发 onshow，保证 permissionMap 正确
-      instance?.onshow?.({} as any);
+      instance.show();
       jest.advanceTimersByTime(5000);
-      expect(instance.close).toHaveBeenCalled();
+      expect(instance.close).toHaveBeenCalledTimes(1);
     });
-  });
 
-  describe('close', () => {
-    it('should close all notifications', () => {
+    it('should close all notifications', async () => {
       notification.open({ title: 'Test1', tag: 'key1' });
       notification.open({ title: 'Test2', tag: 'key2' });
+      for (const { value } of mockFn.mock.results) value.show();
       expect(XNotification.permissionMap.size).toBe(2);
       notification.close();
+      await Promise.resolve();
       expect(XNotification.permissionMap.size).toBe(0);
     });
   });
