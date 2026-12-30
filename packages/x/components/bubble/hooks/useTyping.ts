@@ -16,8 +16,25 @@ function getLCP(strs: string[]) {
     while (i < prefix.length && i < str.length && prefix[i] === str[i]) {
       i++;
     }
+    // the common prefix must not stop between the two halves of a surrogate pair
+    if (i > 0 && isHighSurrogate(prefix.charCodeAt(i - 1))) i--;
     return prefix.slice(0, i);
   });
+}
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+// Never cut inside a surrogate pair (emoji, rare CJK): a lone surrogate renders as a replacement character for a frame
+function sliceByCodePoint(text: string, start: number, end: number) {
+  if (
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    end += 1;
+  }
+  return text.slice(start, end);
 }
 
 export function useTyping({
@@ -118,7 +135,7 @@ export function useTyping({
           typeof step === 'number'
             ? step
             : Math.floor(Math.random() * (step[1] - step[0])) + step[0];
-        const nextText = content.slice(len, len + _step);
+        const nextText = sliceByCodePoint(content, len, len + _step);
         if (!nextText) {
           // 流式传输 content，收敛同一个 stream 对应一次动画周期，依赖最新的 streaming
           if (streamingRef.current) {
