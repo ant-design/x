@@ -35,6 +35,7 @@ export class ChatMessagesStore<T extends { id: number | string }> {
   private readonly throttleInterval: number = 50;
   // 竞态条件保护
   private isDestroyed = false;
+  private hasLocalUpdates = false;
 
   private emitListeners() {
     this.listeners.forEach((listener) => {
@@ -85,12 +86,17 @@ export class ChatMessagesStore<T extends { id: number | string }> {
 
       // 检查是否已被销毁，避免竞态条件
       if (!this.isDestroyed) {
-        this.setMessagesInternal(messages, false);
+        this.setMessagesInternal((current) => {
+          if (!this.hasLocalUpdates) return messages;
+          if (current.length === 0) return current;
+          const ids = new Set(current.map((message) => message.id));
+          return [...messages.filter((message) => !ids.has(message.id)), ...current];
+        }, false);
       }
     } catch (error) {
       // 错误处理：保持空数组状态，避免应用崩溃
       console.warn('Failed to initialize messages:', error);
-      if (!this.isDestroyed) {
+      if (!this.isDestroyed && !this.hasLocalUpdates) {
         this.setMessagesInternal([], false);
       }
     } finally {
@@ -114,6 +120,9 @@ export class ChatMessagesStore<T extends { id: number | string }> {
       list = messages as T[];
     }
     this.setSnapshotResult('messages', list);
+    if (throttle) {
+      this.hasLocalUpdates = true;
+    }
 
     if (throttle) {
       this.throttledEmitListeners();
