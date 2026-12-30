@@ -415,5 +415,17 @@ describe('useActive', () => {
       const [activePaths] = result.current;
       expect(activePaths).toEqual(['parent1']);
     });
+
+    it.each(['ArrowDown', 'ArrowUp'])('should not crash on %s when items is empty', (key) => {
+      const { result } = renderHook(() => useActive([], true, false, jest.fn()));
+      const [, onKeyDown] = result.current;
+      const preventDefault = jest.fn();
+
+      expect(() => act(() => onKeyDown({ key, preventDefault } as any))).not.toThrow();
+
+      const [activePaths] = result.current;
+      expect(activePaths).toEqual([]);
+      expect(preventDefault).toHaveBeenCalled();
+    });
   });
 });

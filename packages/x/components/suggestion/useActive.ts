@@ -40,6 +40,10 @@ export default function useActive(
     );
     const itemCount = currentItems.length;
 
+    if (!itemCount) {
+      return;
+    }
+
     const nextItem = currentItems[(currentRowIndex + offset + itemCount) % itemCount];
     setActivePaths([...activePaths.slice(0, currentColIndex - 1), nextItem.value]);
   };
