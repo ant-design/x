@@ -3,6 +3,9 @@ import { SSEFields } from '../x-stream';
 import type { TransformMessage } from './AbstractChatProvider';
 import AbstractChatProvider from './AbstractChatProvider';
 import { XModelMessage, XModelParams } from './types/model';
+
+const responseMessage = '__openai_chat_provider_response__';
+
 /**
  * LLM OpenAI Compatible Chat Provider
  * @template ChatMessage 消息类型
@@ -21,7 +24,14 @@ export default class OpenAIChatProvider<
     return {
       ...(options?.params || {}),
       ...requestParams,
-      messages: this.getMessages(),
+      messages: this.getMessages().map((message) => {
+        if (typeof message === 'object' && message !== null && message[responseMessage] === true) {
+          const { [responseMessage]: _, ...requestMessage } = message;
+          // A remote response is ordinary history, not a privileged instruction.
+          return { ...requestMessage, role: 'assistant' };
+        }
+        return message;
+      }),
     } as unknown as Input;
   }
 
@@ -32,7 +42,7 @@ export default class OpenAIChatProvider<
   transformMessage(info: TransformMessage<ChatMessage, Output>): ChatMessage {
     const { originMessage, chunk, responseHeaders } = info;
     let currentContent = '';
-    let role = 'assistant';
+    let role = originMessage?.role || 'assistant';
     try {
       let message: any;
       if (responseHeaders.get('content-type')?.includes('text/event-stream')) {
@@ -46,10 +56,10 @@ export default class OpenAIChatProvider<
         message?.choices?.forEach((choice: any) => {
           if (choice?.delta) {
             currentContent += choice.delta.content || '';
-            role = choice.delta.role || 'assistant';
+            role = choice.delta.role || role;
           } else if (choice?.message) {
             currentContent += choice.message.content || '';
-            role = choice.message.role || 'assistant';
+            role = choice.message.role || role;
           }
         });
       }
@@ -59,9 +69,9 @@ export default class OpenAIChatProvider<
 
     const content = `${originMessage?.content || ''}${currentContent || ''}`;
 
-    return {
-      content,
-      role,
-    } as ChatMessage;
+    const response = { content, role } as ChatMessage;
+    // This internal marker survives persistence and is removed from outgoing requests.
+    Object.assign(response, { [responseMessage]: true });
+    return response;
   }
 }
