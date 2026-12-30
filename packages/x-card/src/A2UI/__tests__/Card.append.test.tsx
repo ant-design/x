@@ -120,6 +120,17 @@ describe('Card with appended commands', () => {
     expect(container.textContent).toBe('parent child');
   });
 
+  it('renders a child that arrives together with another beginRendering (v0.8)', () => {
+    const { container, append } = renderCard([
+      surfaceUpdate({ root: { Text: { text: 'parent ', children: { explicitList: ['child'] } } } }),
+      beginRendering('root'),
+    ]);
+    expect(container.textContent).toBe('parent ');
+
+    append(surfaceUpdate({ child: { Text: { text: 'child' } } }), beginRendering('root'));
+    expect(container.textContent).toBe('parent child');
+  });
+
   it('updates a surface whose root has another id (v0.8)', () => {
     const { container, append } = renderCard([
       surfaceUpdate({ main: { Text: { text: 'old' } } }),

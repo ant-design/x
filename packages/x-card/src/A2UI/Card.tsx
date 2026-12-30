@@ -305,7 +305,7 @@ const Card: React.FC<CardProps> = ({ id }) => {
         renderRootIdRef.current = root;
         const nodeTree = transformerRef.current!.getById(root);
         if (nodeTree) {
-          nextRootNode = nodeTree;
+          nextRootNode = { ...nodeTree };
           hasRenderedRef.current = true;
           hasRootNodeChange = true;
         }
