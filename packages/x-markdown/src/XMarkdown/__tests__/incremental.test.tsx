@@ -285,6 +285,19 @@ describe('streaming.incremental', () => {
       });
     }
 
+    it('resolves references across sections when the last definition has no trailing newline', () => {
+      const { update } = renderBoth();
+      const prefix = '请看[换乘指南][guide]。\n\n## 参考资料\n\n[guide]';
+      const text = `${prefix}: /guide`;
+      update(prefix, true);
+      const active = update(text, true);
+      const done = update(text, false);
+      const plain = render(<XMarkdown content={text} />);
+      expect(plain.container.querySelector('a')?.getAttribute('href')).toBe('/guide');
+      expect(done.sectioned).toBe(plain.container.innerHTML);
+      expect(active.sectioned).toBe(active.whole);
+    });
+
     it('with custom components, a tail and a code component', () => {
       const text = corpora.headingsAndBlocks;
       const components = {
@@ -370,6 +383,21 @@ describe('streaming.incremental', () => {
         '## B\n\n',
       ]);
     });
+
+    it.each(['[g]:', 'text\n[g]: /g', '`code\n[g]: /g`', '```\n[g]: /g'])(
+      'keeps sections when the final line is not a definition: %s',
+      (tail) => {
+        const input = `# A\n\n## B\n\n${tail}`;
+        const { result, rerender } = renderHook(
+          (hasNextChunk: boolean) =>
+            useStreamingCore(input, { streaming: { hasNextChunk, incremental: noMin } }),
+          { initialProps: true },
+        );
+        expect(result.current.sections).toHaveLength(2);
+        rerender(false);
+        expect(result.current.sections).toHaveLength(2);
+      },
+    );
 
     it('drops all boundaries once a reference or footnote definition appears', () => {
       const { result, rerender } = renderHook(
