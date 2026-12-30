@@ -178,22 +178,31 @@ const Card: React.FC<CardProps> = ({ id }) => {
   // Track command version of current surface (per-surface, avoid global shared pollution)
   const [commandVersion, setCommandVersion] = useState<'v0.8' | 'v0.9'>('v0.8');
 
-  // Used to track if beginRendering command is received (v0.8), use ref to avoid triggering useEffect re-execution
-  const pendingRenderRef = useRef<{ surfaceId: string; root: string } | null>(null);
+  // Root id of the last beginRendering command (v0.8), use ref to avoid triggering useEffect re-execution
+  const renderRootIdRef = useRef<string | null>(null);
   // Store converted component tree, waiting for beginRendering to trigger rendering
   const pendingNodeTreeRef = useRef<ReactComponentTree | null>(null);
   // Track if already rendered (use ref to avoid dependency cycle)
   const hasRenderedRef = useRef(false);
+  // The queue (and the surface) of the last effect run, used to find the commands that are new
+  const processedRef = useRef<{ id: string; queue: typeof commandQueue }>({ id, queue: [] });
 
   /**
-   * Listen to command queue changes, consume all commands related to this Card (surfaceId === id).
-   * Use for...of to iterate through the entire queue, ensuring all commands in the same render cycle are processed.
+   * Listen to command queue changes, consume all new commands related to this Card (surfaceId === id).
+   * Use for...of to iterate through the new commands, ensuring all commands in the same render cycle are processed.
    */
   useEffect(() => {
-    if (commandQueue.length === 0) return;
+    const processed = processedRef.current;
+    processedRef.current = { id, queue: commandQueue };
+
+    // When commands were appended, skip the ones that are already applied. Applying them again would
+    // reset values the user has changed since then. A replaced queue is processed from the start.
+    const isAppended =
+      processed.id === id && processed.queue.every((cmd, index) => cmd === commandQueue[index]);
+    const newCommands = isAppended ? commandQueue.slice(processed.queue.length) : commandQueue;
 
     // Filter out commands belonging to this surface
-    const myCommands = commandQueue.filter((cmd) => {
+    const myCommands = newCommands.filter((cmd) => {
       if ('createSurface' in cmd) return cmd.createSurface.surfaceId === id;
       if ('updateComponents' in cmd) return cmd.updateComponents.surfaceId === id;
       if ('updateDataModel' in cmd) return cmd.updateDataModel.surfaceId === id;
@@ -235,7 +244,8 @@ const Card: React.FC<CardProps> = ({ id }) => {
             'v0.9',
           );
           if (nodeTree) {
-            nextRootNode = nodeTree;
+            // Copy the root, it is the same object when only its descendants were updated
+            nextRootNode = { ...nodeTree };
             hasRenderedRef.current = true;
             hasRootNodeChange = true;
           }
@@ -254,7 +264,7 @@ const Card: React.FC<CardProps> = ({ id }) => {
           hasRootNodeChange = true;
           hasDataModelChange = true;
           transformerRef.current!.reset();
-          pendingRenderRef.current = null;
+          renderRootIdRef.current = null;
           pendingNodeTreeRef.current = null;
         }
 
@@ -269,11 +279,14 @@ const Card: React.FC<CardProps> = ({ id }) => {
         const nodeTree = transformerRef.current!.transform(cmd.surfaceUpdate.components, 'v0.8');
         pendingNodeTreeRef.current = nodeTree;
 
-        // If already rendered, update directly
-        if (hasRenderedRef.current) {
-          const rootNodeFromCache = transformerRef.current!.getById('root');
+        // If beginRendering was already received, render or update directly
+        if (hasRenderedRef.current || renderRootIdRef.current !== null) {
+          const rootNodeFromCache = transformerRef.current!.getById(
+            renderRootIdRef.current ?? 'root',
+          );
           if (rootNodeFromCache) {
-            nextRootNode = rootNodeFromCache;
+            nextRootNode = { ...rootNodeFromCache };
+            hasRenderedRef.current = true;
             hasRootNodeChange = true;
           }
         }
@@ -289,14 +302,12 @@ const Card: React.FC<CardProps> = ({ id }) => {
       // beginRendering: start rendering
       if ('beginRendering' in cmd) {
         const { root } = cmd.beginRendering;
+        renderRootIdRef.current = root;
         const nodeTree = transformerRef.current!.getById(root);
         if (nodeTree) {
-          nextRootNode = nodeTree;
-          pendingRenderRef.current = null;
+          nextRootNode = { ...nodeTree };
           hasRenderedRef.current = true;
           hasRootNodeChange = true;
-        } else {
-          pendingRenderRef.current = { surfaceId: id, root };
         }
       }
 
@@ -308,7 +319,7 @@ const Card: React.FC<CardProps> = ({ id }) => {
         hasRootNodeChange = true;
         hasDataModelChange = true;
         transformerRef.current!.reset();
-        pendingRenderRef.current = null;
+        renderRootIdRef.current = null;
         pendingNodeTreeRef.current = null;
       }
     }
