@@ -230,6 +230,7 @@ export class XRequestClass<
   }
 
   private init(extraParams?: Partial<Input>, extraHeaders?: Record<string, string>) {
+    this.isStreamTimeout = false;
     this.abortController = new AbortController();
     const { signal } = this.abortController;
     const {

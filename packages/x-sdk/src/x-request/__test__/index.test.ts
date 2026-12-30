@@ -404,6 +404,30 @@ describe('XRequest Class', () => {
     expect(request.isStreamTimeout).toBe(true);
   });
 
+  test('should reset stream timeout state for a new request', async () => {
+    const headers = { get: jest.fn().mockReturnValue('text/event-stream') };
+    const onSuccess = jest.fn();
+    const onError = jest.fn();
+    mockedXFetch
+      .mockResolvedValueOnce({ headers, body: mockSSEReadableStreamTimeout() })
+      .mockResolvedValueOnce({ headers, body: mockSSEReadableStream() });
+    const request = XRequest(baseURL, {
+      ...options,
+      manual: true,
+      streamTimeout: 1000,
+      callbacks: { onSuccess, onError },
+    });
+    request.run();
+    await request.asyncHandler;
+    expect(request.isStreamTimeout).toBe(true);
+    expect(onError).toHaveBeenCalledWith(new Error('StreamTimeoutError'), undefined, headers);
+    request.run();
+    expect(request.isStreamTimeout).toBe(false);
+    await request.asyncHandler;
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith([sseEvent], headers);
+  });
+
   test('should retry when request failed', async () => {
     jest.useFakeTimers();
     const headers = {
