@@ -214,7 +214,7 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
               data-slot-input={config.key}
               size="small"
               variant="borderless"
-              value={value || ''}
+              value={value ?? ''}
               tabIndex={0}
               onKeyDown={onInternalKeyDown}
               onChange={(e) => {
