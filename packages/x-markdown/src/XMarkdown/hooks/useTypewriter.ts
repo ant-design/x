@@ -141,11 +141,26 @@ export const alignToGrapheme = (text: string, length: number): number => {
   return windowEnd;
 };
 
+const isBlankLineChar = (char: string): boolean => char === ' ' || char === '\t' || char === '\r';
+const PARAGRAPH_INTERRUPT_LINE = /^ {0,3}(?:>|#{1,6}[ \t]|(?:[-+*]|1[.)])[ \t]+[^ \t\r])/;
+const THEMATIC_BREAK_LINE = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})\r?$/;
+const BARE_HEADING_LINE = /^ {0,3}#{1,6}\r?$/;
+
+const appendLinePrefix = (prefix: string, char: string): string => {
+  if (prefix.length >= 16) {
+    return prefix !== '!' && (isBlankLineChar(char) || prefix.includes(char)) ? prefix : '!';
+  }
+  if (prefix.length >= 4 && (char === ' ' || char === '\t') && prefix.endsWith(' ')) return prefix;
+  return prefix + (prefix.length >= 4 && char === '\t' ? ' ' : char);
+};
+
 interface BoundaryScan {
   /** Number of characters of the input already scanned */
   scanned: number;
   /** Offsets (exclusive ends) at which a sentence may be cut */
   boundaries: number[];
+  /** Candidate delimiters seen inside an unclosed inline code span; restored if it never closes */
+  pendingBoundaries: number[];
   inFence: boolean;
   fenceChar: string;
   fenceLen: number;
@@ -156,11 +171,14 @@ interface BoundaryScan {
   lineFenceLen: number;
   inlineCodeLen: number;
   backtickRun: number;
+  /** Bounded prefix of the current line for detecting paragraph-interrupting blocks */
+  linePrefix: string;
 }
 
 const initialScan = (): BoundaryScan => ({
   scanned: 0,
   boundaries: [],
+  pendingBoundaries: [],
   inFence: false,
   fenceChar: '',
   fenceLen: 0,
@@ -170,7 +188,29 @@ const initialScan = (): BoundaryScan => ({
   lineFenceLen: 0,
   inlineCodeLen: 0,
   backtickRun: 0,
+  linePrefix: '',
 });
+
+const flushPendingBoundaries = (scan: BoundaryScan): void => {
+  if (scan.pendingBoundaries.length === 0) return;
+  const merged: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < scan.boundaries.length && j < scan.pendingBoundaries.length) {
+    if (scan.boundaries[i] < scan.pendingBoundaries[j]) {
+      merged.push(scan.boundaries[i++]);
+    } else if (scan.pendingBoundaries[j] < scan.boundaries[i]) {
+      merged.push(scan.pendingBoundaries[j++]);
+    } else {
+      merged.push(scan.boundaries[i++]);
+      j++;
+    }
+  }
+  while (i < scan.boundaries.length) merged.push(scan.boundaries[i++]);
+  while (j < scan.pendingBoundaries.length) merged.push(scan.pendingBoundaries[j++]);
+  scan.boundaries = merged;
+  scan.pendingBoundaries = [];
+};
 
 /**
  * Extend the sentence-boundary scan to cover `text`. Delimiters inside fenced
@@ -186,46 +226,104 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
           scan.inFence = true;
           scan.fenceChar = scan.lineFenceChar;
           scan.fenceLen = scan.lineFenceLen;
+          if (scan.inlineCodeLen > 0) {
+            scan.inlineCodeLen = 0;
+            flushPendingBoundaries(scan);
+          }
         } else if (scan.lineFenceChar === scan.fenceChar && scan.lineFenceLen >= scan.fenceLen) {
           scan.inFence = false;
+        }
+      } else if (!scan.inFence) {
+        // A soft line break can occur inside an inline code span; a blank line or
+        // paragraph-interrupting block cannot.
+        const blankLine = scan.atLineStart && scan.lineFenceLen === 0;
+        const leadingClosed =
+          scan.atLineStart &&
+          scan.lineFenceChar === '`' &&
+          scan.lineFenceLen === scan.inlineCodeLen;
+        const trailingClosed = scan.backtickRun === scan.inlineCodeLen;
+        const blockBreak =
+          THEMATIC_BREAK_LINE.test(scan.linePrefix) || BARE_HEADING_LINE.test(scan.linePrefix);
+        if (scan.inlineCodeLen > 0) {
+          if (leadingClosed || trailingClosed) {
+            scan.inlineCodeLen = 0;
+            scan.pendingBoundaries = [];
+          } else if (blankLine || blockBreak) {
+            scan.inlineCodeLen = 0;
+            flushPendingBoundaries(scan);
+          }
+        } else if (scan.backtickRun > 0) {
+          scan.inlineCodeLen = scan.backtickRun;
+        } else if (scan.atLineStart && scan.lineFenceChar === '`' && scan.lineFenceLen > 0) {
+          scan.inlineCodeLen = scan.lineFenceLen;
         }
       }
       scan.lineIndent = 0;
       scan.lineFenceChar = '';
       scan.lineFenceLen = 0;
       scan.atLineStart = true;
-      scan.inlineCodeLen = 0;
       scan.backtickRun = 0;
+      scan.linePrefix = '';
       // A line end is always a boundary, code included: revealing code line
       // by line is the natural typewriter rhythm, and a paragraph break is a
       // sentence boundary whatever `delimiters` says.
       scan.boundaries.push(i + 1);
       continue;
     }
+    scan.linePrefix = appendLinePrefix(scan.linePrefix, char);
+    if (!scan.inFence && scan.inlineCodeLen > 0 && PARAGRAPH_INTERRUPT_LINE.test(scan.linePrefix)) {
+      scan.inlineCodeLen = 0;
+      flushPendingBoundaries(scan);
+    }
     if (scan.atLineStart) {
-      // Match useStreaming: up to three spaces can precede either fence.
-      if (char === ' ' && scan.lineFenceLen === 0 && scan.lineIndent < 3) {
-        scan.lineIndent += 1;
-        if (!scan.inFence && delimiters.has(char)) scan.boundaries.push(i + 1);
+      if (scan.lineFenceLen === 0 && isBlankLineChar(char)) {
+        scan.lineIndent += char === '\t' ? 4 : char === ' ' ? 1 : 0;
+        if (!scan.inFence && delimiters.has(char)) {
+          if (scan.inlineCodeLen === 0) scan.boundaries.push(i + 1);
+          else scan.pendingBoundaries.push(i + 1);
+        }
         continue;
       }
-      if ((char === '`' || char === '~') && (scan.lineFenceLen === 0 || scan.lineFenceChar === char)) {
+      // Match useStreaming: up to three spaces can precede either fence.
+      if (
+        scan.lineIndent <= 3 &&
+        (char === '`' || char === '~') &&
+        (scan.lineFenceLen === 0 || scan.lineFenceChar === char)
+      ) {
         scan.lineFenceChar = char;
         scan.lineFenceLen += 1;
         continue;
       }
       scan.atLineStart = false;
-      // One or two leading backticks were not a fence: they opened inline code.
-      if (scan.lineFenceChar === '`' && scan.lineFenceLen < 3) {
-        scan.inlineCodeLen = scan.lineFenceLen;
+      // One or two leading backticks cannot be a fence: match against any open span or open one.
+      if (!scan.inFence && scan.lineFenceChar === '`' && scan.lineFenceLen < 3) {
+        if (scan.inlineCodeLen === 0) {
+          scan.inlineCodeLen = scan.lineFenceLen;
+        } else if (scan.lineFenceLen === scan.inlineCodeLen) {
+          scan.inlineCodeLen = 0;
+          scan.pendingBoundaries = [];
+        }
+        scan.lineFenceChar = '';
+        scan.lineFenceLen = 0;
       }
     }
     if (scan.inFence) {
       // A closing run followed by non-whitespace is part of the code.
-      if (scan.lineFenceLen >= 3 && !/\s/.test(char)) scan.lineFenceLen = 0;
+      if (scan.lineFenceLen >= 3 && !isBlankLineChar(char)) scan.lineFenceLen = 0;
       continue;
     }
     if (char === '`') {
+      // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
+      if (scan.lineFenceChar === '`' && scan.lineFenceLen >= 3) {
+        if (scan.inlineCodeLen === 0) {
+          scan.inlineCodeLen = scan.lineFenceLen;
+        } else if (scan.lineFenceLen === scan.inlineCodeLen) {
+          scan.inlineCodeLen = 0;
+          scan.pendingBoundaries = [];
+        }
+        scan.lineFenceChar = '';
+        scan.lineFenceLen = 0;
+      }
       scan.backtickRun += 1;
       continue;
     }
@@ -235,11 +333,16 @@ const scanBoundaries = (scan: BoundaryScan, text: string, delimiters: Set<string
         scan.inlineCodeLen = scan.backtickRun;
       } else if (scan.backtickRun === scan.inlineCodeLen) {
         scan.inlineCodeLen = 0;
+        scan.pendingBoundaries = [];
       }
       scan.backtickRun = 0;
     }
-    if (scan.inlineCodeLen === 0 && delimiters.has(char)) {
-      scan.boundaries.push(i + 1);
+    if (scan.lineFenceLen < 3 && delimiters.has(char)) {
+      if (scan.inlineCodeLen === 0) {
+        scan.boundaries.push(i + 1);
+      } else {
+        scan.pendingBoundaries.push(i + 1);
+      }
     }
   }
   scan.scanned = text.length;

@@ -402,6 +402,124 @@ describe('XMarkdown hooks', () => {
   });
 
   describe('useStreaming fenced code blocks', () => {
+    it('keeps placeholder and completion behavior for an unclosed inline code span after a line-leading closer', () => {
+      const prefix = '```a`\n``` text ';
+      const input = `${prefix}\`value`;
+
+      const { result: placeholderResult, rerender: rerenderPlaceholder } = renderHook(
+        (text: string) => useStreaming(text, { streaming: { hasNextChunk: true } }),
+        { initialProps: '' },
+      );
+      for (let i = 1; i <= input.length; i += 1) rerenderPlaceholder(input.slice(0, i));
+      expect(placeholderResult.current).toBe(prefix);
+      rerenderPlaceholder(`${input}\` [more](https://x.ant`);
+      expect(placeholderResult.current).toBe(`${input}\` `);
+
+      const { result: completeResult, rerender: rerenderComplete } = renderHook(
+        (text: string) =>
+          useStreaming(text, {
+            streaming: { hasNextChunk: true, incompleteMarkdown: 'complete' },
+          }),
+        { initialProps: '' },
+      );
+      for (let i = 1; i <= input.length; i += 1) rerenderComplete(input.slice(0, i));
+      expect(completeResult.current).toBe(`${input}\``);
+    });
+
+    it.each([
+      ['ATX heading', '```a`b\n# Title [link](https://exam', '```a`b\n# Title '],
+      ['unordered list', '```a`b\n- item [link](https://exam', '```a`b\n- item '],
+      ['ordered list', '```a`b\n1. item [link](https://exam', '```a`b\n1. item '],
+      ['blockquote', '```a`b\n> quote [link](https://exam', '```a`b\n> quote '],
+      ['thematic break', '```a`b\n---\n[link](https://exam', '```a`b\n---\n'],
+    ])('ends an unclosed multiline code span on a paragraph-interrupting %s', (_, input, expected) => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(expected);
+    });
+
+    it('keeps a multiline code span open across a non-breaking space line', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      const input = '```a`\n\u00a0\n[docs](https://x.ant d``` tail ';
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+      rerender(`${input}[more](https://x.ant`);
+      expect(result.current).toBe(input);
+    });
+
+    it.each([
+      ['empty list marker', '```a`\n- \n[docs](https://x.ant d``` tail '],
+      ['mid-line heading syntax inside code span', '```a`# [docs](https://x.ant d``` tail '],
+      ['multiline single-backtick span after closer', '```a`\n``` text `b\n[docs](https://x.ant d` tail '],
+    ])('keeps code spans intact across %s', (_, input) => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+      rerender(`${input}[more](https://x.ant`);
+      expect(result.current).toBe(input);
+    });
+
+    it('streams a second code span after a line-leading closing run', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      const input = '```a`\n```b`` [docs](https://x.ant d`` tail ';
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+      rerender(`${input}[more](https://x.ant`);
+      expect(result.current).toBe(input);
+    });
+
+    it('keeps a longer code span open across a shorter rejected fence', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '',
+      });
+      const input = '````a`\n```b` c``` [docs](https://x.ant d```` tail';
+      for (let i = 1; i <= input.length; i += 1) rerender(input.slice(0, i));
+      expect(result.current).toBe(input);
+    });
+
+    it('streams the closing run of a multiline code span and resumes link handling', () => {
+      const streaming = { hasNextChunk: true };
+      const { result, rerender } = renderHook((text: string) => useStreaming(text, { streaming }), {
+        initialProps: '```a`\nb``',
+      });
+      const completed = '```a`\nb``` tail ';
+      rerender(completed);
+      expect(result.current).toBe(completed);
+      rerender(`${completed}[docs](https://x.ant`);
+      expect(result.current).toBe(completed);
+      rerender('```a`\n\nSee [docs](https://x.ant');
+      expect(result.current).toBe('```a`\n\nSee ');
+    });
+
+    it('resumes link handling after a line starting with a triple-backtick code span', () => {
+      const prefix = '```user.name```\n\nSee ';
+      const streaming = { hasNextChunk: true };
+      const { container, rerender } = render(
+        <XMarkdownProbe content="```user.name`" streaming={streaming} />,
+      );
+      rerender(<XMarkdownProbe content={`${prefix}[docs](https://x.ant`} streaming={streaming} />);
+      expect(container.querySelector('code')?.textContent).toBe('user.name');
+      expect(container.textContent).not.toContain('[docs]');
+      expect(container.querySelector('a')).toBeNull();
+
+      const content = `${prefix}[docs](https://x.ant.design)`;
+      rerender(<XMarkdownProbe content={content} streaming={streaming} />);
+      expect(container.querySelector('a')?.textContent).toBe('docs');
+    });
+
     fencedCodeTestCases.forEach(({ title, input, output, config }) => {
       it(`should handle ${title}`, () => {
         const { container } = render(

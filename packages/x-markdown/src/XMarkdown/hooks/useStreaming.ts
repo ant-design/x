@@ -64,6 +64,13 @@ interface FenceState {
   lineFenceChar: string;
   lineFenceLen: number;
   lineFenceRunEnded: boolean;
+  /** A rejected backtick fence can instead open an inline span across a soft line break. */
+  spanLen: number;
+  spanRun: number;
+  /** Whether the current tracked inline span has crossed a soft line break. */
+  spanCrossedLine: boolean;
+  /** Bounded prefix of the current line for detecting paragraph-interrupting blocks */
+  linePrefix: string;
   /** Whether every char after the leading run is whitespace (closing fences allow only whitespace) */
   lineTailBlank: boolean;
 }
@@ -272,6 +279,10 @@ const getInitialFenceState = (): FenceState => ({
   lineFenceChar: '',
   lineFenceLen: 0,
   lineFenceRunEnded: false,
+  spanLen: 0,
+  spanRun: 0,
+  spanCrossedLine: false,
+  linePrefix: '',
   lineTailBlank: true,
 });
 
@@ -493,11 +504,54 @@ const commitCache = (cache: StreamCache): void => {
   cache.token = StreamCacheTokenType.Text;
 };
 
+const isBlankLineChar = (char: string): boolean => char === ' ' || char === '\t' || char === '\r';
+const PARAGRAPH_INTERRUPT_LINE = /^ {0,3}(?:>|#{1,6}[ \t]|(?:[-+*]|1[.)])[ \t]+[^ \t\r])/;
+const THEMATIC_BREAK_LINE = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})\r?$/;
+const BARE_HEADING_LINE = /^ {0,3}#{1,6}\r?$/;
+
+const appendLinePrefix = (prefix: string, char: string): string => {
+  if (prefix.length >= 16) {
+    return prefix !== '!' && (isBlankLineChar(char) || prefix.includes(char)) ? prefix : '!';
+  }
+  if (prefix.length >= 4 && (char === ' ' || char === '\t') && prefix.endsWith(' ')) return prefix;
+  return prefix + (prefix.length >= 4 && char === '\t' ? ' ' : char);
+};
+
+const clearSpan = (fence: FenceState): void => {
+  fence.spanLen = 0;
+  fence.spanRun = 0;
+  fence.spanCrossedLine = false;
+};
+
 const feedFenceState = (fence: FenceState, char: string): void => {
+  if (fence.spanLen > 0 || fence.spanRun > 0) {
+    if (char === '`') {
+      fence.spanRun += 1;
+    } else if (fence.spanLen === 0) {
+      // The opening run of the next span is now complete, even if split across chunks.
+      fence.spanLen = fence.spanRun;
+      fence.spanRun = 0;
+      fence.spanCrossedLine = false;
+    } else {
+      // A run may straddle chunks. Only an exact match or a paragraph break ends the span.
+      const blankLine = char === '\n' && fence.lineFenceLen === 0 && fence.lineTailBlank;
+      const blockBreak =
+        char === '\n' &&
+        (THEMATIC_BREAK_LINE.test(fence.linePrefix) || BARE_HEADING_LINE.test(fence.linePrefix));
+      // A leading run can still be a real fence. Resolve it when the line disambiguates it.
+      const leadingFence = !fence.lineFenceRunEnded && fence.lineFenceLen >= 3;
+      if ((!leadingFence && fence.spanRun === fence.spanLen) || blankLine || blockBreak) {
+        clearSpan(fence);
+      } else {
+        fence.spanRun = 0;
+      }
+    }
+  }
   if (char === '\n') {
     // Line completed: apply it to the fence state, then reset per-line tracking.
     if (fence.lineFenceLen >= 3) {
       if (!fence.inFenced) {
+        clearSpan(fence);
         fence.inFenced = true;
         fence.fenceChar = fence.lineFenceChar;
         fence.fenceLen = fence.lineFenceLen;
@@ -513,13 +567,21 @@ const feedFenceState = (fence: FenceState, char: string): void => {
         fence.fenceChar = '';
         fence.fenceLen = 0;
       }
+    } else if (!fence.inFenced && fence.spanLen > 0) {
+      fence.spanCrossedLine = true;
     }
     fence.lineIndent = 0;
     fence.lineFenceChar = '';
     fence.lineFenceLen = 0;
     fence.lineFenceRunEnded = false;
+    fence.linePrefix = '';
     fence.lineTailBlank = true;
     return;
+  }
+
+  fence.linePrefix = appendLinePrefix(fence.linePrefix, char);
+  if (!fence.inFenced && fence.spanLen > 0 && PARAGRAPH_INTERRUPT_LINE.test(fence.linePrefix)) {
+    clearSpan(fence);
   }
 
   if (!fence.lineFenceRunEnded) {
@@ -534,15 +596,36 @@ const feedFenceState = (fence: FenceState, char: string): void => {
       fence.lineFenceLen += 1;
     } else {
       fence.lineFenceRunEnded = true;
-      fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
+      fence.lineTailBlank = fence.lineTailBlank && isBlankLineChar(char);
     }
   } else {
-    fence.lineTailBlank = fence.lineTailBlank && /\s/.test(char);
+    // A backtick in the info string rules out a backtick fence (CommonMark 4.5).
+    if (!fence.inFenced && fence.lineFenceChar === '`' && fence.lineFenceLen >= 3 && char === '`') {
+      if (fence.spanLen === 0) {
+        fence.spanLen = fence.lineFenceLen;
+        fence.spanRun = 1;
+        fence.spanCrossedLine = false;
+      } else if (fence.spanLen === fence.lineFenceLen) {
+        // The leading run closed the previous span. The current backtick starts a new one.
+        fence.spanLen = 0;
+        fence.spanRun = 1;
+        fence.spanCrossedLine = false;
+      }
+      fence.lineFenceLen = 0;
+    }
+    fence.lineTailBlank = fence.lineTailBlank && isBlankLineChar(char);
   }
 };
 
 // An opening fence takes effect as soon as it appears, even on the partial last line.
-const isInCodeBlock = (fence: FenceState): boolean => fence.inFenced || fence.lineFenceLen >= 3;
+// Single-backtick spans on their opening line stay with the inline-code recognizer so
+// placeholder/completion behavior is preserved; once they cross a line, treat them as code.
+const isInCodeBlock = (fence: FenceState): boolean =>
+  fence.inFenced ||
+  fence.lineFenceLen >= 3 ||
+  fence.spanLen >= 2 ||
+  fence.spanRun >= 2 ||
+  (fence.spanLen === 1 && fence.spanCrossedLine);
 
 /* ------------ Completion of the pending token ------------ */
 
