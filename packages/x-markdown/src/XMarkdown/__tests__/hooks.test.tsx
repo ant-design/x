@@ -37,6 +37,31 @@ const streamingTestCases = [
     output: '- **text**',
   },
   {
+    title: 'underscore inside a word',
+    input: 'Set user_id to the account number',
+    output: 'Set user_id to the account number',
+  },
+  {
+    title: 'double underscore inside a word',
+    input: 'Call get__name with the id',
+    output: 'Call get__name with the id',
+  },
+  {
+    title: 'underscore inside a Chinese word',
+    input: '字段_名称 的说明',
+    output: '字段_名称 的说明',
+  },
+  {
+    title: 'escaped emphasis marker',
+    input: '5\\*3 and \\_name are literal',
+    output: '5\\*3 and \\_name are literal',
+  },
+  {
+    title: 'incomplete emphasis after punctuation',
+    input: 'See (_user',
+    output: 'See (',
+  },
+  {
     title: 'setext heading',
     input: 'text \n- ',
     output: 'text \n', // 实际实现会过滤掉不完整的setext heading

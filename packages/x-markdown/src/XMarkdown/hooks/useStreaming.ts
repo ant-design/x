@@ -109,7 +109,8 @@ interface TableState {
  */
 interface Recognizer {
   tokenType: StreamCacheTokenType;
-  isStartOfToken: (markdown: string) => boolean;
+  /** `before` is the committed text right in front of `markdown`. */
+  isStartOfToken: (markdown: string, before: string) => boolean;
   isStreamingValid: (markdown: string, cache: StreamCache) => boolean;
   /** Optional: prefix for partial commit, useful for extending handover logic
    * when the current token ends and is immediately followed by the start symbol
@@ -164,6 +165,23 @@ const isTableInComplete = (table: TableState) => {
   return isTableShapeValid(table.firstLine, table.secondLine);
 };
 
+const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether the marker that follows `before` can open emphasis. An escaped marker
+ * is literal, and `_` never opens emphasis inside a word (`user_id`).
+ */
+const canOpenEmphasis = (marker: string, before: string): boolean => {
+  let end = before.length;
+  while (before[end - 1] === '\\') end -= 1;
+  if ((before.length - end) % 2 === 1) return false;
+  if (marker !== '_') return true;
+
+  end = before.length;
+  while (before[end - 1] === '_') end -= 1;
+  return end === 0 || !LETTER_OR_NUMBER.test(before[end - 1]);
+};
+
 const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
   [StreamCacheTokenType.Link]: {
     tokenType: StreamCacheTokenType.Link,
@@ -185,7 +203,9 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
   },
   [StreamCacheTokenType.Emphasis]: {
     tokenType: StreamCacheTokenType.Emphasis,
-    isStartOfToken: (markdown: string) => markdown.startsWith('*') || markdown.startsWith('_'),
+    isStartOfToken: (markdown: string, before: string) =>
+      (markdown.startsWith('*') || markdown.startsWith('_')) &&
+      canOpenEmphasis(markdown[0], before),
     isStreamingValid: (markdown: string) =>
       STREAM_INCOMPLETE_REGEX.commonEmphasis.some((re) => re.test(markdown)),
   },
@@ -245,7 +265,10 @@ const recognize = (cache: StreamCache, tokenType: StreamCacheTokenType): void =>
   if (!recognizer) return;
 
   const { token, pending } = cache;
-  if (token === StreamCacheTokenType.Text && recognizer.isStartOfToken(pending)) {
+  if (
+    token === StreamCacheTokenType.Text &&
+    recognizer.isStartOfToken(pending, cache.completeMarkdown)
+  ) {
     cache.token = tokenType;
     return;
   }
