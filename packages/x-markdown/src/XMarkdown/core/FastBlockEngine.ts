@@ -109,6 +109,14 @@ function tryDecodeTextEntities(input: string): string | null {
   });
 }
 
+function cleanMarkedUrl(href: string): string | null {
+  try {
+    return encodeURI(href).replace(/%25/g, '%');
+  } catch {
+    return null;
+  }
+}
+
 function isFastSafeUri(rawUri: string, customAllowedRegexp?: RegExp): boolean {
   if (!rawUri) return true;
   if (hasControlOrWhitespace(rawUri)) return false;
@@ -426,8 +434,13 @@ export class FastBlockEngine {
         }
         case 'link': {
           const link = t as Tokens.Link;
-          if (!isFastSafeUri(link.href, this.customUriRegexp)) return false;
           if (link.href.includes('&') && tryDecodeTextEntities(link.href) === null) return false;
+          const decodedHref = tryDecodeTextEntities(link.href);
+          if (decodedHref === null) return false;
+          const finalHref = this.parser.options.openLinksInNewTab
+            ? decodedHref
+            : cleanMarkedUrl(decodedHref);
+          if (finalHref === null || !isFastSafeUri(finalHref, this.customUriRegexp)) return false;
           if (link.title?.includes('&') && tryDecodeTextEntities(link.title) === null) {
             return false;
           }
@@ -438,8 +451,11 @@ export class FastBlockEngine {
         }
         case 'image': {
           const img = t as Tokens.Image;
-          if (!isFastSafeUri(img.href, this.customUriRegexp)) return false;
           if (img.href.includes('&') && tryDecodeTextEntities(img.href) === null) return false;
+          const decodedSrc = tryDecodeTextEntities(img.href);
+          if (decodedSrc === null) return false;
+          const finalSrc = cleanMarkedUrl(decodedSrc);
+          if (finalSrc === null || !isFastSafeUri(finalSrc, this.customUriRegexp)) return false;
           if (img.title?.includes('&') && tryDecodeTextEntities(img.title) === null) {
             return false;
           }
@@ -750,7 +766,10 @@ export class FastBlockEngine {
         }
         case 'link': {
           const link = t as Tokens.Link;
-          const href = tryDecodeTextEntities(link.href) ?? link.href;
+          const decodedHref = tryDecodeTextEntities(link.href) ?? link.href;
+          const href = this.parser.options.openLinksInNewTab
+            ? decodedHref
+            : (cleanMarkedUrl(decodedHref) ?? decodedHref);
           const attribs: Record<string, string> = { href };
           if (link.title) {
             attribs.title = tryDecodeTextEntities(link.title) ?? link.title;
@@ -766,7 +785,8 @@ export class FastBlockEngine {
         }
         case 'image': {
           const img = t as Tokens.Image;
-          const src = tryDecodeTextEntities(img.href) ?? img.href;
+          const decodedSrc = tryDecodeTextEntities(img.href) ?? img.href;
+          const src = cleanMarkedUrl(decodedSrc) ?? decodedSrc;
           const alt = tryDecodeTextEntities(img.text) ?? img.text;
           const attribs: Record<string, string> = { alt, src };
           if (img.title) {

@@ -230,4 +230,18 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     );
     expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(2);
   });
+
+  it('percent-encodes non-ASCII link and image URLs identically to Marked cleanUrl', () => {
+    const { container } = render(
+      <XMarkdown content="[百科](https://baike.baidu.com/item/中国) ![图](https://example.com/图.png)" />,
+    );
+    expect(container.querySelector('a')).toHaveAttribute(
+      'href',
+      `https://baike.baidu.com/item/${encodeURIComponent('中国')}`,
+    );
+    expect(container.querySelector('img')).toHaveAttribute(
+      'src',
+      `https://example.com/${encodeURIComponent('图')}.png`,
+    );
+  });
 });
