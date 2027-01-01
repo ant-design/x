@@ -100,6 +100,20 @@ describe('brackets that are not a link must not hide the text after them', () =>
     (link) => expectOutput(link, `<incomplete-link data-raw="${raw(link)}" />`),
   );
 
+  it.each(['[a `x]y', '[a `x]y` b', '[a `x]y` b](htt', '- [a `x]y` b](htt'])(
+    '%s has a bracket inside code',
+    (input) => {
+      const link = input.replace('- ', '');
+      const list = input === link ? '' : '- ';
+      expectOutput(input, `${list}<incomplete-link data-raw="${raw(link)}" />`);
+    },
+  );
+
+  it.each(['[a `x]y` b](https://x.y)', '![a `x]y` b](https://x.y/z.png)', '[a ` b](https://x.y)'])(
+    '%s is shown once complete',
+    (input) => expectOutput(input, input),
+  );
+
   it('releases the text once an inner link is complete', () =>
     expectOutput('[see [docs](https://x.y) and', '[see [docs](https://x.y) and'));
 });

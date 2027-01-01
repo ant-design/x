@@ -123,14 +123,14 @@ const HEADING_LINE = /^#{1,6}(?:[ \t]|$)/;
 // Validates whether a token is still incomplete in the streaming context.
 // Returns true if the token is syntactically incomplete; false if it is complete or invalid.
 const STREAM_INCOMPLETE_REGEX = {
-  // regex1: the text is open, closed brackets in it are fine ("[a [b] c").
+  // regex1: the text is open, closed brackets and inline code in it are fine ("[a [b] `c]` d").
   // regex2: the text is closed and only "(" or "[" may follow, so "[1] text" is not a link.
   image: [
-    /^!\[(?:\\\]?|[^[\]\\\r\n]|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000})?$/,
+    /^!\[(?:\\\]?|[^[\]\\`\r\n]|`[^`\r\n]{0,300}`|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000}|`(?![^`\r\n]{0,300}\]\([^)\r\n]{0,1000}\))[^`\r\n]{0,300})?$/,
     /^!\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/,
   ],
   link: [
-    /^\[(?:\\\]?|[^[\]\\\r\n]|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000})?$/,
+    /^\[(?:\\\]?|[^[\]\\`\r\n]|`[^`\r\n]{0,300}`|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000}|`(?![^`\r\n]{0,300}\]\([^)\r\n]{0,1000}\))[^`\r\n]{0,300})?$/,
     /^\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/,
   ],
   html: [/^<\/$/, /^<\/?[a-zA-Z][a-zA-Z0-9-]{0,100}[^>\r\n]{0,1000}$/],
