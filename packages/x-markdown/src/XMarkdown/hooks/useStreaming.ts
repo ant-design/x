@@ -142,12 +142,12 @@ const CODE_THEN_LINK_END = /^`[^`\r\n]{0,300}\]\([^)\r\n]{0,1000}\)/;
  * is not a link, and neither is text around a complete link ("[a [b](").
  */
 const isLinkTextOpen = (markdown: string, start: number): boolean => {
-  if (markdown.length - start > MAX_LINK_TEXT_LENGTH) return false;
+  // The opening "[" is not part of the text.
+  if (markdown.length - start - 1 > MAX_LINK_TEXT_LENGTH || /[\r\n]/.test(markdown)) return false;
 
   let depth = 0;
   for (let i = start; i < markdown.length; i += 1) {
     const char = markdown[i];
-    if (char === '\n' || char === '\r') return false;
     if (char === '\\') {
       if (/[[\]`\\]/.test(markdown[i + 1] ?? '')) i += 1;
     } else if (char === '`') {
@@ -164,6 +164,13 @@ const isLinkTextOpen = (markdown: string, start: number): boolean => {
   }
   return true;
 };
+
+/**
+ * Commit prefix for brackets that turned out not to be a link: up to the "]", so a
+ * marker right after it still starts its own token ("[1]**bold**").
+ */
+const getPrefixBeforeMarker = (pending: string): string | null =>
+  /\][!<*_`]$/.test(pending) ? pending.slice(0, -1) : null;
 
 /** Header + delimiter row shape check. Cost is bounded by those two rows, not by pending. */
 const isTableShapeValid = (header: string, separator: string) => {
@@ -203,6 +210,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
     isStartOfToken: (markdown: string) => markdown.startsWith('['),
     isStreamingValid: (markdown: string) =>
       isLinkTextOpen(markdown, 0) || STREAM_INCOMPLETE_REGEX.link.some((re) => re.test(markdown)),
+    getCommitPrefix: getPrefixBeforeMarker,
   },
   [StreamCacheTokenType.Image]: {
     tokenType: StreamCacheTokenType.Image,
@@ -210,6 +218,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
     isStreamingValid: (markdown: string) =>
       (markdown[1] === '[' && isLinkTextOpen(markdown, 1)) ||
       STREAM_INCOMPLETE_REGEX.image.some((re) => re.test(markdown)),
+    getCommitPrefix: getPrefixBeforeMarker,
   },
   [StreamCacheTokenType.Html]: {
     tokenType: StreamCacheTokenType.Html,
@@ -261,7 +270,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
       if (rest.startsWith('[') && /\]\(/.test(rest) && !/^\[[ xX]\]\s/.test(rest)) {
         return listPrefix;
       }
-      return null;
+      return rest.startsWith('[') ? getPrefixBeforeMarker(pending) : null;
     },
   },
   [StreamCacheTokenType.Table]: {

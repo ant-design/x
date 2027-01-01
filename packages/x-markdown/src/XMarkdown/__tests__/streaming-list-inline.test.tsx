@@ -126,6 +126,30 @@ describe('brackets that are not a link must not hide the text after them', () =>
   it('keeps an image whose text has nested brackets pending', () =>
     expectOutput('![[[a] b] c](htt', `<incomplete-image data-raw="${raw('![[[a] b] c](htt')}" />`));
 
+  it.each([
+    ['[1]**重点**后', '[1]**重点**后'],
+    ['[1]**bo', '[1]'],
+    ['[1]`code', `[1]<incomplete-inline-code data-raw="${raw('`code')}" />`],
+    ['[1]<div class="a', '[1]'],
+    ['- [1]**bo', '- [1]'],
+    ['![1]**bo', '![1]'],
+    ['[1]![c](htt', `[1]<incomplete-image data-raw="${raw('![c](htt')}" />`],
+  ])('%s keeps the marker after the bracket for its own token', (input, output) =>
+    expectOutput(input, output),
+  );
+
+  it.each(['[', '![', '- ['])('%s holds back a text of up to 1000 characters', (start) => {
+    const link = `${start}${'a'.repeat(1000)}](htt`;
+    const tag = start === '![' ? 'image' : 'link';
+    const list = start === '- [' ? '- ' : '';
+    expectOutput(link, `${list}<incomplete-${tag} data-raw="${raw(link.slice(list.length))}" />`);
+  });
+
+  it.each(['[a `code\n\nNext paragraph', '![a `x\n\ny'])(
+    '%j is not held back after a line break',
+    (input) => expectOutput(input, input),
+  );
+
   it('releases the text once an inner link is complete', () =>
     expectOutput('[see [docs](https://x.y) and', '[see [docs](https://x.y) and'));
 });
