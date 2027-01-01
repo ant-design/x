@@ -114,6 +114,18 @@ describe('brackets that are not a link must not hide the text after them', () =>
     (input) => expectOutput(input, input),
   );
 
+  it.each(['[[[a] b] ', '[[[a] b] c](htt', '- [[[a] b] c](htt'])(
+    '%s has brackets nested more than once',
+    (input) => {
+      const link = input.replace('- ', '');
+      const list = input === link ? '' : '- ';
+      expectOutput(input, `${list}<incomplete-link data-raw="${raw(link)}" />`);
+    },
+  );
+
+  it('keeps an image whose text has nested brackets pending', () =>
+    expectOutput('![[[a] b] c](htt', `<incomplete-image data-raw="${raw('![[[a] b] c](htt')}" />`));
+
   it('releases the text once an inner link is complete', () =>
     expectOutput('[see [docs](https://x.y) and', '[see [docs](https://x.y) and'));
 });
