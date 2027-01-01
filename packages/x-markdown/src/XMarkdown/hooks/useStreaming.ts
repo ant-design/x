@@ -182,10 +182,8 @@ const canOpenEmphasis = (marker: string, before: string): boolean => {
   if (isEscaped(before)) return false;
   if (marker !== '_') return true;
 
-  // Look back over a few underscores only, so a long run of them stays cheap.
   let end = before.length;
-  while (before[end - 1] === '_' && before.length - end < 3) end -= 1;
-  if (before[end - 1] === '_') return false;
+  while (before[end - 1] === '_') end -= 1;
   // Two code units, so a letter outside the BMP is read as a whole.
   return !WORD_CHARACTER_AT_END.test(before.slice(Math.max(0, end - 2), end));
 };

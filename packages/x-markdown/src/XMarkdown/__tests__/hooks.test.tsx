@@ -67,6 +67,11 @@ const streamingTestCases = [
     output: 'कि_id is set',
   },
   {
+    title: 'incomplete emphasis that opens with a long run of underscores',
+    input: '(_______foo',
+    output: '(______',
+  },
+  {
     title: 'escaped asterisk before a space',
     input: 'Text \\* ',
     output: 'Text \\* ',
