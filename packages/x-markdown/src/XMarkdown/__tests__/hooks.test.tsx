@@ -57,6 +57,26 @@ const streamingTestCases = [
     output: '5\\*3 and \\_name are literal',
   },
   {
+    title: 'underscore after a letter outside the BMP',
+    input: '𠮷_id is set',
+    output: '𠮷_id is set',
+  },
+  {
+    title: 'underscore after a combining mark',
+    input: 'कि_id is set',
+    output: 'कि_id is set',
+  },
+  {
+    title: 'escaped asterisk before a space',
+    input: 'Text \\* ',
+    output: 'Text \\* ',
+  },
+  {
+    title: 'incomplete emphasis after an escaped asterisk',
+    input: 'a\\**foo',
+    output: 'a\\*',
+  },
+  {
     title: 'incomplete emphasis after punctuation',
     input: 'See (_user',
     output: 'See (',

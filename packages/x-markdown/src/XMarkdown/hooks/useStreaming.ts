@@ -165,21 +165,29 @@ const isTableInComplete = (table: TableState) => {
   return isTableShapeValid(table.firstLine, table.secondLine);
 };
 
-const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
+const WORD_CHARACTER_AT_END = /[\p{L}\p{N}\p{M}]$/u;
+
+/** Whether the character that follows `before` is escaped by a backslash. */
+const isEscaped = (before: string): boolean => {
+  let end = before.length;
+  while (before[end - 1] === '\\') end -= 1;
+  return (before.length - end) % 2 === 1;
+};
 
 /**
  * Whether the marker that follows `before` can open emphasis. An escaped marker
  * is literal, and `_` never opens emphasis inside a word (`user_id`).
  */
 const canOpenEmphasis = (marker: string, before: string): boolean => {
-  let end = before.length;
-  while (before[end - 1] === '\\') end -= 1;
-  if ((before.length - end) % 2 === 1) return false;
+  if (isEscaped(before)) return false;
   if (marker !== '_') return true;
 
-  end = before.length;
-  while (before[end - 1] === '_') end -= 1;
-  return end === 0 || !LETTER_OR_NUMBER.test(before[end - 1]);
+  // Look back over a few underscores only, so a long run of them stays cheap.
+  let end = before.length;
+  while (before[end - 1] === '_' && before.length - end < 3) end -= 1;
+  if (before[end - 1] === '_') return false;
+  // Two code units, so a letter outside the BMP is read as a whole.
+  return !WORD_CHARACTER_AT_END.test(before.slice(Math.max(0, end - 2), end));
 };
 
 const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
@@ -211,7 +219,8 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
   },
   [StreamCacheTokenType.List]: {
     tokenType: StreamCacheTokenType.List,
-    isStartOfToken: (markdown: string) => /^[-+*]/.test(markdown),
+    isStartOfToken: (markdown: string, before: string) =>
+      /^[-+*]/.test(markdown) && !isEscaped(before),
     isStreamingValid: (markdown: string) => {
       if (STREAM_INCOMPLETE_REGEX.list.some((re) => re.test(markdown))) return true;
       // Keep the list token pending through an inline construct that starts right
