@@ -136,6 +136,8 @@ describe('brackets that are not a link must not hide the text after them', () =>
     ['[1]!`code` more', '[1]!`code` more'],
     ['- [1]!**bo', '- [1]!'],
     ['x!<div class="a', 'x!'],
+    ['x!| the rest', 'x!| the rest'],
+    ['x!![c](htt', `x!<incomplete-image data-raw="${raw('![c](htt')}" />`],
     ['[1]![c](htt', `[1]<incomplete-image data-raw="${raw('![c](htt')}" />`],
   ])('%s keeps the marker after the bracket for its own token', (input, output) =>
     expectOutput(input, output),

@@ -166,11 +166,11 @@ const isLinkTextOpen = (markdown: string, start: number): boolean => {
 };
 
 /**
- * Commit prefix for brackets that turned out not to be a link: up to the "]", so a
- * marker right after it still starts its own token ("[1]**bold**").
+ * Commit prefix for brackets or a "!" that turned out not to be a link or an image:
+ * a marker right after them still starts its own token ("[1]**bold**", "!`code`").
  */
 const getPrefixBeforeMarker = (pending: string): string | null =>
-  /\][!<*_`]$/.test(pending) ? pending.slice(0, -1) : null;
+  /(?:^!|\])[!<*_`]$/.test(pending) ? pending.slice(0, -1) : null;
 
 /** Header + delimiter row shape check. Cost is bounded by those two rows, not by pending. */
 const isTableShapeValid = (header: string, separator: string) => {
@@ -218,9 +218,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
     isStreamingValid: (markdown: string) =>
       (markdown[1] === '[' && isLinkTextOpen(markdown, 1)) ||
       STREAM_INCOMPLETE_REGEX.image.some((re) => re.test(markdown)),
-    // A "!" without "[" is text, and the character after it may start its own token.
-    getCommitPrefix: (pending: string) =>
-      pending.length > 1 && pending[1] !== '[' ? '!' : getPrefixBeforeMarker(pending),
+    getCommitPrefix: getPrefixBeforeMarker,
   },
   [StreamCacheTokenType.Html]: {
     tokenType: StreamCacheTokenType.Html,
