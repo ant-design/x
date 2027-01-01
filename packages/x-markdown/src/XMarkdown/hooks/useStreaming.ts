@@ -13,6 +13,8 @@ export interface StreamCache {
   completeMarkdown: string;
   fence: FenceState;
   table: TableState;
+  /** The `_` run last checked by `canOpenEmphasis`, so a long run is not scanned again per character */
+  underscoreRun: { end: number; afterWord: boolean };
   sections: SectionState;
 }
 
@@ -109,8 +111,7 @@ interface TableState {
  */
 interface Recognizer {
   tokenType: StreamCacheTokenType;
-  /** `before` is the committed text right in front of `markdown`. */
-  isStartOfToken: (markdown: string, before: string) => boolean;
+  isStartOfToken: (markdown: string, cache: StreamCache) => boolean;
   isStreamingValid: (markdown: string, cache: StreamCache) => boolean;
   /** Optional: prefix for partial commit, useful for extending handover logic
    * when the current token ends and is immediately followed by the start symbol
@@ -175,17 +176,23 @@ const isEscaped = (before: string): boolean => {
 };
 
 /**
- * Whether the marker that follows `before` can open emphasis. An escaped marker
+ * Whether the marker after the committed text can open emphasis. An escaped marker
  * is literal, and `_` never opens emphasis inside a word (`user_id`).
  */
-const canOpenEmphasis = (marker: string, before: string): boolean => {
+const canOpenEmphasis = (marker: string, cache: StreamCache): boolean => {
+  const { completeMarkdown: before, underscoreRun: run } = cache;
   if (isEscaped(before)) return false;
   if (marker !== '_') return true;
 
   let end = before.length;
-  while (before[end - 1] === '_') end -= 1;
-  // Two code units, so a letter outside the BMP is read as a whole.
-  return !WORD_CHARACTER_AT_END.test(before.slice(Math.max(0, end - 2), end));
+  while (end > run.end && before[end - 1] === '_') end -= 1;
+  // Otherwise this is still the run that was checked last, and the result holds.
+  if (end !== run.end || before[end - 1] !== '_') {
+    // Two code units, so a letter outside the BMP is read as a whole.
+    run.afterWord = WORD_CHARACTER_AT_END.test(before.slice(Math.max(0, end - 2), end));
+  }
+  run.end = before.length;
+  return !run.afterWord;
 };
 
 const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
@@ -209,16 +216,16 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
   },
   [StreamCacheTokenType.Emphasis]: {
     tokenType: StreamCacheTokenType.Emphasis,
-    isStartOfToken: (markdown: string, before: string) =>
+    isStartOfToken: (markdown: string, cache: StreamCache) =>
       (markdown.startsWith('*') || markdown.startsWith('_')) &&
-      canOpenEmphasis(markdown[0], before),
+      canOpenEmphasis(markdown[0], cache),
     isStreamingValid: (markdown: string) =>
       STREAM_INCOMPLETE_REGEX.commonEmphasis.some((re) => re.test(markdown)),
   },
   [StreamCacheTokenType.List]: {
     tokenType: StreamCacheTokenType.List,
-    isStartOfToken: (markdown: string, before: string) =>
-      /^[-+*]/.test(markdown) && !isEscaped(before),
+    isStartOfToken: (markdown: string, cache: StreamCache) =>
+      /^[-+*]/.test(markdown) && !isEscaped(cache.completeMarkdown),
     isStreamingValid: (markdown: string) => {
       if (STREAM_INCOMPLETE_REGEX.list.some((re) => re.test(markdown))) return true;
       // Keep the list token pending through an inline construct that starts right
@@ -272,10 +279,7 @@ const recognize = (cache: StreamCache, tokenType: StreamCacheTokenType): void =>
   if (!recognizer) return;
 
   const { token, pending } = cache;
-  if (
-    token === StreamCacheTokenType.Text &&
-    recognizer.isStartOfToken(pending, cache.completeMarkdown)
-  ) {
+  if (token === StreamCacheTokenType.Text && recognizer.isStartOfToken(pending, cache)) {
     cache.token = tokenType;
     return;
   }
@@ -376,6 +380,7 @@ const getInitialCache = (): StreamCache => ({
   completeMarkdown: '',
   fence: getInitialFenceState(),
   table: getInitialTableState(),
+  underscoreRun: { end: 0, afterWord: false },
   sections: getInitialSectionState(),
 });
 

@@ -72,6 +72,11 @@ const streamingTestCases = [
     output: '(______',
   },
   {
+    title: 'long run of underscores after a word, then emphasis in a later run',
+    input: 'a_______ (____b',
+    output: 'a_______ (',
+  },
+  {
     title: 'escaped asterisk before a space',
     input: 'Text \\* ',
     output: 'Text \\* ',
