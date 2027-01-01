@@ -111,6 +111,22 @@ const PLACEHOLDER_PREFIX = '\uE000X_MD_NL_';
 const PLACEHOLDER_SUFFIX = '\uE001';
 const PLACEHOLDER_REGEX = /\uE000X_MD_NL_\d+\uE001/g;
 const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
+const LATEX_STATEFUL_MACROS_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
+
+// Inline-only Marked TokenizerObject methods cannot span or alter top-level block boundaries.
+const INLINE_ONLY_TOKENIZER_KEYS = new Set([
+  'escape',
+  'tag',
+  'link',
+  'reflink',
+  'emStrong',
+  'codespan',
+  'br',
+  'del',
+  'autolink',
+  'url',
+  'inlineText',
+]);
 
 // Type for tokens that can be marked for tail injection
 type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
@@ -120,6 +136,8 @@ class Parser {
   markdownInstance: Marked;
   public readonly canSplitBlocks: boolean;
   public readonly canFastLex: boolean;
+  public readonly hasBlockLatex: boolean;
+  public readonly hasStatefulLatexMacros: boolean;
   private inlineLatexRenderer?: (token: any) => string;
   private blockLatexRenderer?: (token: any) => string;
   private injectTail = false;
@@ -131,33 +149,56 @@ class Parser {
     const cfg = options.markedConfig;
     const extensions = cfg?.extensions;
     let allExtensionsBrandedLatex = true;
+    let anyStatefulLatexMacros = false;
     if (Array.isArray(extensions)) {
       for (const ext of extensions) {
-        if (!ext || !(ext as unknown as Record<symbol, boolean>)[LATEX_EXTENSION_BRAND]) {
+        const branded = ext as unknown as Record<symbol, boolean> | undefined;
+        if (!branded?.[LATEX_EXTENSION_BRAND]) {
           allExtensionsBrandedLatex = false;
-        } else if (
-          ext.name === 'inlineKatex' &&
-          'renderer' in ext &&
-          typeof ext.renderer === 'function'
-        ) {
-          this.inlineLatexRenderer = ext.renderer as (token: any) => string;
-        } else if (
-          ext.name === 'blockKatex' &&
-          'renderer' in ext &&
-          typeof ext.renderer === 'function'
-        ) {
-          this.blockLatexRenderer = ext.renderer as (token: any) => string;
+        } else {
+          if (branded[LATEX_STATEFUL_MACROS_BRAND]) {
+            anyStatefulLatexMacros = true;
+          }
+          if (
+            ext.name === 'inlineKatex' &&
+            'renderer' in ext &&
+            typeof ext.renderer === 'function'
+          ) {
+            this.inlineLatexRenderer = ext.renderer as (token: any) => string;
+          } else if (
+            ext.name === 'blockKatex' &&
+            'renderer' in ext &&
+            typeof ext.renderer === 'function'
+          ) {
+            this.blockLatexRenderer = ext.renderer as (token: any) => string;
+          }
         }
       }
     } else if (extensions) {
       allExtensionsBrandedLatex = false;
     }
 
+    this.hasBlockLatex = Boolean(this.blockLatexRenderer);
+    this.hasStatefulLatexMacros = anyStatefulLatexMacros;
+
+    const hasBlockLevelCustomTokenizer = cfg?.tokenizer
+      ? Object.keys(cfg.tokenizer).some((key) => !INLINE_ONLY_TOKENIZER_KEYS.has(key))
+      : false;
+    const hasBlockLevelUnknownExtension = Array.isArray(extensions)
+      ? extensions.some((ext) => {
+          if (!ext) return true;
+          const branded = ext as unknown as Record<symbol, boolean>;
+          return !branded[LATEX_EXTENSION_BRAND] && 'level' in ext && ext.level !== 'inline';
+        })
+      : Boolean(extensions);
+
     this.canSplitBlocks =
       !options.protectCustomTagNewlines &&
       !options.disableCustomTagBlockMarkdown &&
       !cfg?.hooks &&
-      !cfg?.async;
+      !cfg?.async &&
+      !hasBlockLevelCustomTokenizer &&
+      !hasBlockLevelUnknownExtension;
 
     this.canFastLex =
       this.canSplitBlocks &&

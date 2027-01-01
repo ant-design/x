@@ -3,10 +3,12 @@ import { detectUnclosedComponentTags } from './detectUnclosedComponentTags';
 
 const ATX_HEADING_COL0 = /^#{1,6}[ \t]/;
 const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const DEFINITION_LINE = /^ {0,3}\[[^\]]*\]:/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const LIST_ITEM_OPEN = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const INDENTED_CODE_LINE = /^(?: {4,}|\t)/;
+const FOOTNOTE_DEF_LINE = /^ {0,3}\[\^[^\]]+\]:/;
+const DEF_OPEN_BRACKET = /^ {0,3}\[(?!\^)/;
 
 // CommonMark HTML block types 1-5 & math blocks that can span blank lines
 const RAW_HTML_TYPE1_OPEN = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
@@ -19,41 +21,81 @@ const MATH_BRACKET_OPEN = /^ {0,3}\\\[/;
 // CommonMark HTML block types 6-7: run until the next blank line
 const HTML_BLOCK_OPEN = /^ {0,3}<(?:[a-zA-Z]|\/[a-zA-Z]|!|\?)/;
 
+const MAX_DEF_CANDIDATE_LINES = 6;
+const MAX_DEF_CANDIDATE_CHARS = 2048;
+
 interface RawBlockCloser {
-  close: string;
+  closeRegex?: RegExp;
+  closeStr?: string;
   exact: boolean;
 }
 
-function detectRawBlockOpen(line: string): RawBlockCloser | null {
+function detectRawBlockOpen(line: string, enableMathBlocks: boolean): RawBlockCloser | null {
   const type1 = line.match(RAW_HTML_TYPE1_OPEN);
   if (type1) {
-    const close = `</${type1[1].toLowerCase()}`;
-    return line.toLowerCase().includes(close) ? null : { close, exact: false };
+    const closeRegex = new RegExp(`</${type1[1]}(?=[\\s>]|$)`, 'i');
+    return closeRegex.test(line) ? null : { closeRegex, exact: false };
   }
   if (HTML_COMMENT_OPEN.test(line)) {
-    return line.includes('-->') ? null : { close: '-->', exact: false };
+    return line.includes('-->') ? null : { closeStr: '-->', exact: false };
   }
   if (HTML_PI_OPEN.test(line)) {
-    return line.includes('?>') ? null : { close: '?>', exact: false };
+    return line.includes('?>') ? null : { closeStr: '?>', exact: false };
   }
   if (HTML_CDATA_OPEN.test(line)) {
-    return line.includes(']]>') ? null : { close: ']]>', exact: false };
+    return line.includes(']]>') ? null : { closeStr: ']]>', exact: false };
   }
   if (HTML_DECL_OPEN.test(line)) {
-    return line.includes('>') ? null : { close: '>', exact: false };
+    return line.includes('>') ? null : { closeStr: '>', exact: false };
   }
-  const dollar = line.match(MATH_DOLLAR_BLOCK);
-  if (dollar) {
-    return { close: dollar[1], exact: true };
-  }
-  if (MATH_BRACKET_OPEN.test(line)) {
-    return line.includes('\\]') ? null : { close: '\\]', exact: false };
+  if (enableMathBlocks) {
+    const dollar = line.match(MATH_DOLLAR_BLOCK);
+    if (dollar) {
+      return { closeStr: dollar[1], exact: true };
+    }
+    if (MATH_BRACKET_OPEN.test(line)) {
+      return line.includes('\\]') ? null : { closeStr: '\\]', exact: false };
+    }
   }
   return null;
 }
 
 function closesRawBlock(line: string, raw: RawBlockCloser): boolean {
-  return raw.exact ? line.trim() === raw.close : line.toLowerCase().includes(raw.close);
+  if (raw.closeRegex) {
+    return raw.closeRegex.test(line);
+  }
+  return raw.exact ? line.trim() === raw.closeStr : line.toLowerCase().includes(raw.closeStr!);
+}
+
+function stripContainerMarkers(line: string): {
+  stripped: string;
+  bqDepth: number;
+  hadListMarker: boolean;
+} {
+  let rest = line;
+  let bqDepth = 0;
+  let hadListMarker = false;
+  while (true) {
+    const bq = rest.match(/^ {0,3}> ?/);
+    if (bq) {
+      rest = rest.slice(bq[0].length);
+      bqDepth += 1;
+      continue;
+    }
+    const li = rest.match(/^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
+    if (li) {
+      rest = rest.slice(li[0].length);
+      hadListMarker = true;
+      continue;
+    }
+    break;
+  }
+  return { stripped: rest, bqDepth, hadListMarker };
+}
+
+function hasLexedReferenceDefinition(candidateSnippet: string): boolean {
+  if (!candidateSnippet.includes(']:')) return false;
+  return Object.keys(Lexer.lex(candidateSnippet, { gfm: true }).links).length > 0;
 }
 
 /**
@@ -70,6 +112,8 @@ export class IncrementalBlockSplitter {
   private prevText = '';
   private customTagsKey = '';
   private customTags: string[] = [];
+  private minBlockChars = 0;
+  private enableMathBlocks = false;
 
   /** Offset right after the last processed '\n' */
   private lineCursor = 0;
@@ -87,10 +131,23 @@ export class IncrementalBlockSplitter {
   private justClosedBlock = false;
   private currentBlockMayHaveCustomTag = false;
 
-  private reset(customTags: string[], customTagsKey: string) {
+  // O(1) bounded reference-definition tracker (covers top-level, container, and multi-line targets)
+  private inParagraphForDef = false;
+  private prevBqDepth = 0;
+  private defCandidateLines: string[] = [];
+  private defCandidateChars = 0;
+
+  private reset(
+    customTags: string[],
+    customTagsKey: string,
+    minBlockChars: number,
+    enableMathBlocks: boolean,
+  ) {
     this.prevText = '';
     this.customTags = customTags;
     this.customTagsKey = customTagsKey;
+    this.minBlockChars = minBlockChars;
+    this.enableMathBlocks = enableMathBlocks;
     this.lineCursor = 0;
     this.offsets = [];
     this.noSplit = false;
@@ -102,19 +159,33 @@ export class IncrementalBlockSplitter {
     this.prevLineBlank = false;
     this.justClosedBlock = false;
     this.currentBlockMayHaveCustomTag = false;
+    this.inParagraphForDef = false;
+    this.prevBqDepth = 0;
+    this.defCandidateLines = [];
+    this.defCandidateChars = 0;
   }
 
-  private hasRealReferenceDefinition(text: string, endOffset: number): boolean {
-    const blockStart = this.offsets.length > 0 ? this.offsets[this.offsets.length - 1] : 0;
-    const slice = text.slice(blockStart, endOffset);
-    return Object.keys(Lexer.lex(slice, { gfm: true }).links).length > 0;
+  private clearDefCandidate() {
+    this.defCandidateLines = [];
+    this.defCandidateChars = 0;
   }
 
-  public split(text: string, customTags: string[] = []): string[] {
+  public split(
+    text: string,
+    customTags: string[] = [],
+    minBlockChars = 0,
+    enableMathBlocks = false,
+  ): string[] {
     if (!text) return [];
+    const normalizedMinChars = minBlockChars > 0 ? minBlockChars : 0;
     const tagsKey = customTags.length > 0 ? customTags.join('\0') : '';
-    if (tagsKey !== this.customTagsKey || !text.startsWith(this.prevText)) {
-      this.reset(customTags, tagsKey);
+    if (
+      tagsKey !== this.customTagsKey ||
+      normalizedMinChars !== this.minBlockChars ||
+      enableMathBlocks !== this.enableMathBlocks ||
+      !text.startsWith(this.prevText)
+    ) {
+      this.reset(customTags, tagsKey, normalizedMinChars, enableMathBlocks);
     }
     this.prevText = text;
 
@@ -130,7 +201,7 @@ export class IncrementalBlockSplitter {
 
       const rawLine = text.slice(cursor, nl);
       const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-      this.consumeCompletedLine(text, line, cursor, nl + 1);
+      this.consumeCompletedLine(text, line, cursor);
       cursor = nl + 1;
 
       if (this.noSplit) {
@@ -140,21 +211,32 @@ export class IncrementalBlockSplitter {
     }
     this.lineCursor = cursor;
 
-    // Also inspect the trailing partial line (without '\n') in block context so
-    // a genuine trailing `[ref]: /url` drops splits while bare `[ref]:`, paragraph
-    // continuation `text\n[ref]: /url` or inline code keeps its blocks (#2119).
-    if (cursor < text.length) {
+    // Inspect trailing partial line (without '\n') against bounded definition state
+    if (cursor < text.length && !this.fence && !this.rawBlock && !this.inHtmlBlock) {
       const tailLine = text.slice(cursor);
-      if (
-        !this.fence &&
-        !this.rawBlock &&
-        !this.inHtmlBlock &&
-        DEFINITION_LINE.test(tailLine) &&
-        this.hasRealReferenceDefinition(text, text.length)
-      ) {
+      const { stripped, bqDepth, hadListMarker } = stripContainerMarkers(tailLine);
+      const startsFreshContainer = hadListMarker || bqDepth > this.prevBqDepth;
+      const canStartDef = !this.inParagraphForDef || startsFreshContainer;
+
+      if (canStartDef && FOOTNOTE_DEF_LINE.test(stripped)) {
         this.noSplit = true;
         this.offsets = [];
         return [text];
+      }
+
+      if (this.defCandidateLines.length > 0) {
+        const snippet = `${this.defCandidateLines.join('\n')}\n${stripped}`;
+        if (hasLexedReferenceDefinition(snippet)) {
+          this.noSplit = true;
+          this.offsets = [];
+          return [text];
+        }
+      } else if (canStartDef && DEF_OPEN_BRACKET.test(stripped)) {
+        if (hasLexedReferenceDefinition(stripped)) {
+          this.noSplit = true;
+          this.offsets = [];
+          return [text];
+        }
       }
     }
 
@@ -180,7 +262,7 @@ export class IncrementalBlockSplitter {
 
   private canPlaceBoundary(text: string, lineStart: number): boolean {
     const blockStart = this.offsets.length > 0 ? this.offsets[this.offsets.length - 1] : 0;
-    if (lineStart <= blockStart) return false;
+    if (lineStart <= blockStart || lineStart - blockStart < this.minBlockChars) return false;
     if (this.customTags.length > 0 && this.currentBlockMayHaveCustomTag) {
       const slice = text.slice(blockStart, lineStart);
       if (detectUnclosedComponentTags(slice, this.customTags).size > 0) {
@@ -195,7 +277,68 @@ export class IncrementalBlockSplitter {
     this.currentBlockMayHaveCustomTag = false;
   }
 
-  private consumeCompletedLine(text: string, line: string, lineStart: number, lineEnd: number) {
+  private trackDefinitionOnLine(line: string) {
+    const { stripped, bqDepth, hadListMarker } = stripContainerMarkers(line);
+    if (stripped.trim() === '') {
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+      this.prevBqDepth = bqDepth;
+      return;
+    }
+
+    const startsFreshContainer = hadListMarker || bqDepth !== this.prevBqDepth;
+    if (startsFreshContainer) {
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+    }
+    this.prevBqDepth = bqDepth;
+
+    if (this.defCandidateLines.length > 0) {
+      this.defCandidateLines.push(stripped);
+      this.defCandidateChars += stripped.length + 1;
+      const snippet = this.defCandidateLines.join('\n');
+      if (hasLexedReferenceDefinition(snippet)) {
+        this.noSplit = true;
+        this.offsets = [];
+        return;
+      }
+      if (
+        this.defCandidateLines.length >= MAX_DEF_CANDIDATE_LINES ||
+        this.defCandidateChars >= MAX_DEF_CANDIDATE_CHARS
+      ) {
+        this.clearDefCandidate();
+        this.inParagraphForDef = true;
+      }
+      return;
+    }
+
+    if (!this.inParagraphForDef) {
+      if (FOOTNOTE_DEF_LINE.test(stripped)) {
+        this.noSplit = true;
+        this.offsets = [];
+        return;
+      }
+      if (DEF_OPEN_BRACKET.test(stripped)) {
+        if (hasLexedReferenceDefinition(stripped)) {
+          this.noSplit = true;
+          this.offsets = [];
+          return;
+        }
+        this.defCandidateLines.push(stripped);
+        this.defCandidateChars = stripped.length;
+        return;
+      }
+    }
+
+    // Headings and thematic breaks close immediately and do not leave an open paragraph
+    if (ATX_HEADING_COL0.test(stripped) || THEMATIC_BREAK.test(stripped)) {
+      this.inParagraphForDef = false;
+    } else {
+      this.inParagraphForDef = true;
+    }
+  }
+
+  private consumeCompletedLine(text: string, line: string, lineStart: number) {
     const trimmed = line.trim();
     const isBlank = trimmed === '';
 
@@ -206,12 +349,14 @@ export class IncrementalBlockSplitter {
         closeMatch &&
         closeMatch[2][0] === this.fence.char &&
         closeMatch[2].length >= this.fence.len &&
-        closeMatch[3].trim() === ''
+        /^[ \t]*$/.test(closeMatch[3])
       ) {
         this.fence = null;
         this.justClosedBlock = true;
       }
       this.prevLineBlank = false;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
       return;
     }
 
@@ -222,6 +367,8 @@ export class IncrementalBlockSplitter {
         this.justClosedBlock = true;
       }
       this.prevLineBlank = false;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
       return;
     }
 
@@ -236,35 +383,32 @@ export class IncrementalBlockSplitter {
       } else {
         this.prevLineBlank = false;
       }
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
       return;
     }
 
     // 4. Blank line at top level
     if (isBlank) {
       this.prevLineBlank = true;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+      this.prevBqDepth = 0;
       return;
     }
 
-    // 5. Reference / footnote definition disables splitting across the whole document
-    if (DEFINITION_LINE.test(line)) {
-      // Footnote definitions (`[^1]: text`) are not in Lexer.links, so verify
-      // either a footnote marker `[^...]:` at block start or a real link definition.
-      const isFootnoteDef = /^ {0,3}\[\^[^\]]+\]:/.test(line);
-      if (isFootnoteDef || this.hasRealReferenceDefinition(text, lineEnd)) {
-        this.noSplit = true;
-        this.offsets = [];
-        return;
-      }
-    }
-
-    // 6. Decide whether `lineStart` begins a guaranteed independent top-level block
+    // 5. Decide whether `lineStart` begins a guaranteed independent top-level block
     let shouldSplit = false;
 
     if (ATX_HEADING_COL0.test(line)) {
       this.inList = false;
       this.inIndentedCode = false;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
       shouldSplit = true;
     } else if (this.justClosedBlock) {
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
       if (this.inList) {
         const isCol0 = line[0] !== ' ' && line[0] !== '\t';
         if (isCol0 && !LIST_ITEM_OPEN.test(line) && !SETEXT_UNDERLINE.test(line)) {
@@ -296,6 +440,72 @@ export class IncrementalBlockSplitter {
     this.justClosedBlock = false;
     this.prevLineBlank = false;
 
+    // 6. Update container state entered by this new line BEFORE definition probing
+    // so code fences / raw HTML / indented code lines are never misread as definitions.
+    const fenceOpen = line.match(FENCE_OPEN);
+    if (fenceOpen) {
+      const markerChar = fenceOpen[2][0];
+      const info = fenceOpen[3];
+      if (markerChar !== '`' || !info.includes('`')) {
+        if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
+          this.recordBoundary(lineStart);
+        }
+        this.fence = { char: markerChar, len: fenceOpen[2].length };
+        this.inIndentedCode = false;
+        this.clearDefCandidate();
+        this.inParagraphForDef = false;
+        return;
+      }
+    }
+
+    if (!this.inList && !this.inIndentedCode && INDENTED_CODE_LINE.test(line)) {
+      if (shouldSplit || lineStart === 0) {
+        if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
+          this.recordBoundary(lineStart);
+        }
+        this.inIndentedCode = true;
+        this.clearDefCandidate();
+        this.inParagraphForDef = false;
+        return;
+      }
+    }
+
+    if (this.inIndentedCode && INDENTED_CODE_LINE.test(line)) {
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+      return;
+    }
+
+    const rawOpen = detectRawBlockOpen(line, this.enableMathBlocks);
+    if (rawOpen) {
+      if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
+        this.recordBoundary(lineStart);
+      }
+      this.rawBlock = rawOpen;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+      return;
+    }
+
+    if (HTML_BLOCK_OPEN.test(line)) {
+      if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
+        this.recordBoundary(lineStart);
+      }
+      if (this.customTags.length > 0 && line.includes('<')) {
+        this.currentBlockMayHaveCustomTag = true;
+      }
+      this.inHtmlBlock = true;
+      this.clearDefCandidate();
+      this.inParagraphForDef = false;
+      return;
+    }
+
+    // 7. Reference / footnote definition check (O(1) bounded window, disables splitting if matched)
+    this.trackDefinitionOnLine(line);
+    if (this.noSplit) {
+      return;
+    }
+
     if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
       this.recordBoundary(lineStart);
     }
@@ -304,38 +514,9 @@ export class IncrementalBlockSplitter {
       this.currentBlockMayHaveCustomTag = true;
     }
 
-    // 7. Update container state entered by this new line
-    const fenceOpen = line.match(FENCE_OPEN);
-    if (fenceOpen) {
-      const markerChar = fenceOpen[2][0];
-      const info = fenceOpen[3];
-      if (markerChar !== '`' || !info.includes('`')) {
-        this.fence = { char: markerChar, len: fenceOpen[2].length };
-        this.inList = false;
-        this.inIndentedCode = false;
-        return;
-      }
-    }
-
-    const rawOpen = detectRawBlockOpen(line);
-    if (rawOpen) {
-      this.rawBlock = rawOpen;
-      return;
-    }
-
-    if (HTML_BLOCK_OPEN.test(line)) {
-      this.inHtmlBlock = true;
-      return;
-    }
-
     if (!this.inList && LIST_ITEM_OPEN.test(line)) {
       this.inList = true;
       this.inIndentedCode = false;
-      return;
-    }
-
-    if (!this.inList && !this.inIndentedCode && INDENTED_CODE_LINE.test(line) && shouldSplit) {
-      this.inIndentedCode = true;
     }
   }
 }

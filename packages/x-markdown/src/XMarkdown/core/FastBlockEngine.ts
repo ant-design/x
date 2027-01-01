@@ -101,12 +101,21 @@ function tryDecodeTextEntities(input: string): string | null {
   }
 
   ENTITY_PATTERN.lastIndex = 0;
-  return input.replace(ENTITY_PATTERN, (_m, dec?: string, hex?: string, named?: string) => {
-    if (named) return NAMED_ENTITIES[named] ?? _m;
-    const cp = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
-    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
-    return String.fromCodePoint(cp);
-  });
+  let sawC1Numeric = false;
+  const decoded = input.replace(
+    ENTITY_PATTERN,
+    (_m, dec?: string, hex?: string, named?: string) => {
+      if (named) return NAMED_ENTITIES[named] ?? _m;
+      const cp = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
+      if (cp >= 0x80 && cp <= 0x9f) {
+        sawC1Numeric = true;
+        return _m;
+      }
+      if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
+      return String.fromCodePoint(cp);
+    },
+  );
+  return sawC1Numeric ? null : decoded;
 }
 
 function cleanMarkedUrl(href: string): string | null {
@@ -124,6 +133,25 @@ function isFastSafeUri(rawUri: string, customAllowedRegexp?: RegExp): boolean {
     return customAllowedRegexp.test(rawUri);
   }
   return SAFE_FAST_URI.test(rawUri);
+}
+
+/**
+ * Matches Marked + browser HTML parser ordering:
+ * 1. `cleanUrl` percent-encodes raw href (unless `openLinksInNewTab` custom link renderer is used)
+ * 2. HTML entities decode
+ * 3. Protocol and control/whitespace check validates the final decoded target
+ */
+function resolveFastUrl(
+  rawHref: string,
+  skipCleanUrl: boolean,
+  customAllowedRegexp?: RegExp,
+): string | null {
+  const encoded = skipCleanUrl ? rawHref : cleanMarkedUrl(rawHref);
+  if (encoded === null) return null;
+  const decoded = tryDecodeTextEntities(encoded);
+  if (decoded === null) return null;
+  if (!isFastSafeUri(decoded, customAllowedRegexp)) return null;
+  return decoded;
 }
 
 type TailKind = 'text' | 'html' | 'none';
@@ -176,17 +204,67 @@ interface CachedBlockEntry {
 const MAX_BLOCK_CACHE_SIZE = 2048;
 const MAX_KATEX_VNODE_CACHE_SIZE = 512;
 const MAX_TABLE_ROW_CACHE_SIZE = 1024;
+const ELEMENT_DOM_MAP = new WeakMap<object, Element>();
 
-function makeSyntheticDomNode(name: string, attribs: Record<string, string>): DOMNode {
-  return {
+function collectDomChildren(children: ReactNode | undefined, out: DOMNode[]) {
+  if (children === null || children === undefined || typeof children === 'boolean') {
+    return;
+  }
+  if (Array.isArray(children)) {
+    for (let i = 0; i < children.length; i++) {
+      collectDomChildren(children[i], out);
+    }
+    return;
+  }
+  if (typeof children === 'string' || typeof children === 'number') {
+    const str = String(children);
+    if (str.length > 0) {
+      out.push({
+        type: 'text',
+        data: str,
+        parent: null,
+        prev: null,
+        next: null,
+      } as unknown as DOMNode);
+    }
+    return;
+  }
+  if (typeof children === 'object') {
+    const mapped = ELEMENT_DOM_MAP.get(children);
+    if (mapped) {
+      out.push(mapped as unknown as DOMNode);
+    }
+  }
+}
+
+function makeSyntheticDomNode(
+  name: string,
+  attribs: Record<string, string>,
+  children?: ReactNode,
+): Element {
+  const childNodes: DOMNode[] = [];
+  collectDomChildren(children, childNodes);
+  const el = {
     type: 'tag',
     name,
     attribs,
-    children: [],
+    children: childNodes,
     parent: null,
     prev: null,
     next: null,
   } as unknown as Element;
+
+  for (let i = 0; i < childNodes.length; i++) {
+    const node = childNodes[i] as unknown as {
+      parent: Element | null;
+      prev: DOMNode | null;
+      next: DOMNode | null;
+    };
+    node.parent = el;
+    node.prev = i > 0 ? childNodes[i - 1] : null;
+    node.next = i + 1 < childNodes.length ? childNodes[i + 1] : null;
+  }
+  return el;
 }
 
 export class FastBlockEngine {
@@ -215,8 +293,13 @@ export class FastBlockEngine {
 
     const purifyCfg = renderer.getUserDompurifyConfig();
     this.customUriRegexp = purifyCfg?.ALLOWED_URI_REGEXP;
+    const pTag = (parser.options.paragraphTag || 'p').toLowerCase();
+    const isSafeParagraphTag = STANDARD_HTML_TAGS.has(pTag);
     this.canUseTokenFastPath =
-      parser.canFastLex && renderer.canFastRender && this.isPurifyConfigFastCompatible(purifyCfg);
+      parser.canFastLex &&
+      renderer.canFastRender &&
+      isSafeParagraphTag &&
+      this.isPurifyConfigFastCompatible(purifyCfg);
   }
 
   private isPurifyConfigFastCompatible(cfg: XMarkdownProps['dompurifyConfig']): boolean {
@@ -240,11 +323,16 @@ export class FastBlockEngine {
     return true;
   }
 
-  public splitBlocks(content: string): string[] {
+  public splitBlocks(content: string, minSectionChars = 0): string[] {
     if (!this.parser.canSplitBlocks) {
       return content ? [content] : [];
     }
-    return this.splitter.split(content, this.customTagNames);
+    return this.splitter.split(
+      content,
+      this.customTagNames,
+      minSectionChars,
+      this.parser.hasBlockLatex,
+    );
   }
 
   /**
@@ -304,16 +392,18 @@ export class FastBlockEngine {
       if (this.areTokensFastCompatible(tokens)) {
         try {
           const hasCustom = this.tokensTouchCustomComponents(tokens);
+          const hasStatefulMath =
+            this.parser.hasStatefulLatexMacros && this.tokensContainLatex(tokens);
           const tailTarget = injectTail && tailInfo.kind === 'text' ? tailInfo.target : null;
           const cidRef = { current: 0 };
           const node = this.renderTokensToReact(
             tokens,
             tailTarget,
             cidRef,
-            freezeCustomComponents || !hasCustom,
+            (freezeCustomComponents || !hasCustom) && !hasStatefulMath,
           );
 
-          if (!injectTail && isFinalCompleteBlock) {
+          if (!injectTail && isFinalCompleteBlock && !hasStatefulMath) {
             this.rememberBlock(blockContent, {
               staticNode: !hasCustom || freezeCustomComponents ? node : null,
               fastTokens: hasCustom && !freezeCustomComponents ? tokens : null,
@@ -333,7 +423,7 @@ export class FastBlockEngine {
     const html = this.parser.parse(blockContent, { injectTail });
     if (!html) return null;
 
-    if (!injectTail && isFinalCompleteBlock) {
+    if (!injectTail && isFinalCompleteBlock && !this.parser.hasStatefulLatexMacros) {
       const tokens = this.parser.lex(blockContent);
       const tailKind = inspectBlockTailKind(tokens).kind;
       const hasAnyCustom = this.customComponentSet.size > 0 && this.htmlMayTouchCustom(html);
@@ -406,6 +496,38 @@ export class FastBlockEngine {
     return false;
   }
 
+  private tokensContainLatex(tokens: Token[]): boolean {
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t.type === 'inlineKatex' || t.type === 'blockKatex') return true;
+      if ('tokens' in t && Array.isArray(t.tokens) && this.tokensContainLatex(t.tokens)) {
+        return true;
+      }
+      if (t.type === 'list') {
+        const list = t as Tokens.List;
+        for (let j = 0; j < list.items.length; j++) {
+          if (
+            Array.isArray(list.items[j].tokens) &&
+            this.tokensContainLatex(list.items[j].tokens)
+          ) {
+            return true;
+          }
+        }
+      } else if (t.type === 'table') {
+        const table = t as Tokens.Table;
+        for (let c = 0; c < table.header.length; c++) {
+          if (this.tokensContainLatex(table.header[c].tokens)) return true;
+        }
+        for (let r = 0; r < table.rows.length; r++) {
+          for (let c = 0; c < table.rows[r].length; c++) {
+            if (this.tokensContainLatex(table.rows[r][c].tokens)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   private areTokensFastCompatible(tokens: Token[]): boolean {
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
@@ -434,13 +556,15 @@ export class FastBlockEngine {
         }
         case 'link': {
           const link = t as Tokens.Link;
-          if (link.href.includes('&') && tryDecodeTextEntities(link.href) === null) return false;
-          const decodedHref = tryDecodeTextEntities(link.href);
-          if (decodedHref === null) return false;
-          const finalHref = this.parser.options.openLinksInNewTab
-            ? decodedHref
-            : cleanMarkedUrl(decodedHref);
-          if (finalHref === null || !isFastSafeUri(finalHref, this.customUriRegexp)) return false;
+          if (
+            resolveFastUrl(
+              link.href,
+              Boolean(this.parser.options.openLinksInNewTab),
+              this.customUriRegexp,
+            ) === null
+          ) {
+            return false;
+          }
           if (link.title?.includes('&') && tryDecodeTextEntities(link.title) === null) {
             return false;
           }
@@ -451,11 +575,9 @@ export class FastBlockEngine {
         }
         case 'image': {
           const img = t as Tokens.Image;
-          if (img.href.includes('&') && tryDecodeTextEntities(img.href) === null) return false;
-          const decodedSrc = tryDecodeTextEntities(img.href);
-          if (decodedSrc === null) return false;
-          const finalSrc = cleanMarkedUrl(decodedSrc);
-          if (finalSrc === null || !isFastSafeUri(finalSrc, this.customUriRegexp)) return false;
+          if (resolveFastUrl(img.href, false, this.customUriRegexp) === null) {
+            return false;
+          }
           if (img.title?.includes('&') && tryDecodeTextEntities(img.title) === null) {
             return false;
           }
@@ -618,28 +740,30 @@ export class FastBlockEngine {
     const components = this.renderer.getComponents();
     const componentsProps = this.renderer.getComponentsProps();
     const customComp = components?.[tagName];
+    const domNode =
+      this.customComponentSet.size > 0
+        ? makeSyntheticDomNode(tagName, attribs, children)
+        : undefined;
 
     if (customComp) {
-      const domNode = makeSyntheticDomNode(tagName, attribs);
       const extraProps = componentsProps?.[tagName];
+      const props: ComponentProps = {
+        ...attribs,
+        ...extraProps,
+        domNode: domNode ?? makeSyntheticDomNode(tagName, attribs, children),
+        streamStatus: extraCodeMeta?.streamStatus ?? 'done',
+        key,
+      };
+
       const mergedClasses = [
-        extraProps?.className as string | undefined,
-        attribs.className,
-        attribs.classname,
-        attribs.class,
+        props.className,
+        (props as Record<string, unknown>).classname as string | undefined,
+        (props as Record<string, unknown>).class as string | undefined,
       ]
         .filter(Boolean)
         .join(' ')
         .trim();
-
-      const props: ComponentProps = {
-        ...attribs,
-        ...extraProps,
-        domNode,
-        streamStatus: extraCodeMeta?.streamStatus ?? 'done',
-        key,
-        className: mergedClasses || '',
-      };
+      props.className = mergedClasses || '';
 
       if (tagName === 'code') {
         props.block = extraCodeMeta?.block ?? false;
@@ -654,7 +778,9 @@ export class FastBlockEngine {
       if (children !== undefined) {
         props.children = children;
       }
-      return React.createElement(customComp, props);
+      const el = React.createElement(customComp, props);
+      if (domNode) ELEMENT_DOM_MAP.set(el, domNode);
+      return el;
     }
 
     // Native intrinsic HTML element
@@ -666,13 +792,14 @@ export class FastBlockEngine {
         reactProps[k] = v;
       }
     }
-    if (children === undefined) {
-      return React.createElement(tagName, reactProps);
-    }
-    if (Array.isArray(children)) {
-      return React.createElement(tagName, reactProps, ...children);
-    }
-    return React.createElement(tagName, reactProps, children);
+    const el =
+      children === undefined
+        ? React.createElement(tagName, reactProps)
+        : Array.isArray(children)
+          ? React.createElement(tagName, reactProps, ...children)
+          : React.createElement(tagName, reactProps, children);
+    if (domNode) ELEMENT_DOM_MAP.set(el, domNode);
+    return el;
   }
 
   private renderTailElement(): ReactNode {
@@ -689,7 +816,7 @@ export class FastBlockEngine {
       isBlock?: boolean;
     };
     const cacheKey = `${isInlineWrapper ? (kToken.isBlock ? 'ib' : 'i') : 'b'}\0${kToken.text}`;
-    const canCache = !this.customComponentSet.has('span');
+    const canCache = !this.customComponentSet.has('span') && !this.parser.hasStatefulLatexMacros;
     if (canCache) {
       const hit = this.katexVNodeCache.get(cacheKey);
       if (hit !== undefined) return hit;
@@ -766,10 +893,12 @@ export class FastBlockEngine {
         }
         case 'link': {
           const link = t as Tokens.Link;
-          const decodedHref = tryDecodeTextEntities(link.href) ?? link.href;
-          const href = this.parser.options.openLinksInNewTab
-            ? decodedHref
-            : (cleanMarkedUrl(decodedHref) ?? decodedHref);
+          const href =
+            resolveFastUrl(
+              link.href,
+              Boolean(this.parser.options.openLinksInNewTab),
+              this.customUriRegexp,
+            ) ?? link.href;
           const attribs: Record<string, string> = { href };
           if (link.title) {
             attribs.title = tryDecodeTextEntities(link.title) ?? link.title;
@@ -785,8 +914,7 @@ export class FastBlockEngine {
         }
         case 'image': {
           const img = t as Tokens.Image;
-          const decodedSrc = tryDecodeTextEntities(img.href) ?? img.href;
-          const src = cleanMarkedUrl(decodedSrc) ?? decodedSrc;
+          const src = resolveFastUrl(img.href, false, this.customUriRegexp) ?? img.href;
           const alt = tryDecodeTextEntities(img.text) ?? img.text;
           const attribs: Record<string, string> = { alt, src };
           if (img.title) {
@@ -898,6 +1026,8 @@ export class FastBlockEngine {
     const canMemoRow =
       canCacheRows &&
       tailTarget === null &&
+      !this.customComponentSet.has('table') &&
+      !this.customComponentSet.has('tbody') &&
       !this.customComponentSet.has('tr') &&
       !this.customComponentSet.has('td');
 

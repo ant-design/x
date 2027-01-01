@@ -68,6 +68,10 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   const incrementalOpt = streaming?.incremental;
   const keepSectionsOnEnd =
     typeof incrementalOpt === 'object' ? incrementalOpt.keepSectionsOnEnd !== false : true;
+  const minSectionChars =
+    typeof incrementalOpt === 'object' && typeof incrementalOpt.minSectionChars === 'number'
+      ? incrementalOpt.minSectionChars
+      : 0;
   const hasNextChunk = !!streaming?.hasNextChunk;
 
   let useIncrementalBlocks = false;
@@ -181,9 +185,9 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     if (!output || !useIncrementalBlocks) {
       return null;
     }
-    const split = engine.splitBlocks(output);
+    const split = engine.splitBlocks(output, minSectionChars);
     return split.length > 0 ? split : null;
-  }, [output, useIncrementalBlocks, engine]);
+  }, [output, useIncrementalBlocks, engine, minSectionChars]);
 
   const renderedContent = useMemo(() => {
     if (!output || blocks) {

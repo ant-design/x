@@ -219,8 +219,32 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     const wrappedExtensions = Latex({ katexOptions: { strict: false } }).map((ext) => ({
       ...ext,
     }));
-    const parser = new Parser({ markedConfig: { extensions: wrappedExtensions } });
+    const parser = new Parser({
+      markedConfig: {
+        extensions: wrappedExtensions,
+        tokenizer: {
+          url() {
+            return false;
+          },
+          emStrong() {
+            return false;
+          },
+        },
+      },
+    });
+    expect(parser.canSplitBlocks).toBe(true);
     expect(parser.canFastLex).toBe(true);
+
+    const blockTokenizerParser = new Parser({
+      markedConfig: {
+        tokenizer: {
+          paragraph() {
+            return false;
+          },
+        },
+      },
+    });
+    expect(blockTokenizerParser.canSplitBlocks).toBe(false);
 
     const { container } = render(
       <XMarkdown
@@ -243,5 +267,175 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
       'src',
       `https://example.com/${encodeURIComponent('图')}.png`,
     );
+  });
+
+  it('neutralizes entity-encoded javascript: URLs and preserves Marked entity-URL & C1 entity parity', () => {
+    const { container } = render(
+      <XMarkdown
+        content={[
+          '[xssLink](javascript&#58;alert(1))',
+          '![xssImg](javascript&#x3a;alert(2))',
+          '[tabUrl](https://example.com/a&#9;b?x=1&amp;y=2)',
+          'Price &#128;100',
+        ].join('\n\n')}
+      />,
+    );
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links[0].getAttribute('href') ?? '').not.toMatch(/javascript:/i);
+    expect(links[1].href).toBe('https://example.com/ab?x=1&y=2');
+    const img = container.querySelector('img');
+    expect(img?.getAttribute('src') ?? '').not.toMatch(/javascript:/i);
+    expect(container).toHaveTextContent('Price €100');
+  });
+
+  it('populates domNode tree relationships, merges componentsProps.class, and sanitizes dangerous paragraphTag', () => {
+    const seenChildCounts: number[] = [];
+    const seenParentNames: Array<string | null> = [];
+    const CustomP = ({ domNode, streamStatus: _s, children, ...rest }: ComponentProps) => {
+      const el = domNode as unknown as { children?: unknown[] };
+      seenChildCounts.push(el.children?.length ?? -1);
+      return <p {...rest}>{children}</p>;
+    };
+    const CustomStrong = ({ domNode, streamStatus: _s, children, ...rest }: ComponentProps) => {
+      const el = domNode as unknown as {
+        parent?: { name?: string } | null;
+        prev?: { type?: string } | null;
+        next?: { type?: string } | null;
+      };
+      seenParentNames.push(el.parent?.name ?? null);
+      expect(el.prev?.type).toBe('text');
+      expect(el.next?.type).toBe('text');
+      return <strong {...rest}>{children}</strong>;
+    };
+
+    const { container } = render(
+      <XMarkdown
+        content="Hello **world**!"
+        components={{ p: CustomP, strong: CustomStrong }}
+        componentsProps={{ p: { class: 'extra-cls' } }}
+      />,
+    );
+    expect(seenChildCounts).toEqual([3]);
+    expect(seenParentNames).toEqual(['p']);
+    expect(container.querySelector('p')).toHaveClass('extra-cls');
+
+    const unsafeTag = render(<XMarkdown content="Paragraph body" paragraphTag={'script' as any} />);
+    expect(unsafeTag.container.querySelector('script')).toBeNull();
+  });
+
+  it('handles splitter edge cases: custom block extensions, non-Latex $$, <pre> prefixes, NBSP fence, list fence, and indented code', () => {
+    // 1. Custom block extension spanning blank lines falls back to whole-document parse
+    const asideExt = {
+      name: 'asideContainer',
+      level: 'block' as const,
+      start(src: string) {
+        const idx = src.indexOf(':::');
+        return idx === -1 ? undefined : idx;
+      },
+      tokenizer(src: string) {
+        const m = src.match(/^:::\n([\s\S]+?)\n:::(?:\n|$)/);
+        if (!m) return undefined;
+        return { type: 'asideContainer', raw: m[0], text: m[1].trim() };
+      },
+      renderer(token: any) {
+        return `<aside>${token.text}</aside>\n`;
+      },
+    };
+    const extRes = render(
+      <XMarkdown
+        content={':::\nline 1\n\nline 2\n:::'}
+        config={{ extensions: [asideExt] }}
+        streaming={{ hasNextChunk: false, incremental: true }}
+      />,
+    );
+    expect(extRes.container.querySelector('aside')).not.toBeNull();
+
+    // 2. Without Latex enabled, $$ lines stay in one paragraph
+    const noLatex = render(<XMarkdown content={'$$\nx\n$$\nfollowing\n'} />);
+    expect(noLatex.container.querySelectorAll('p')).toHaveLength(1);
+
+    // 3. <pre> containing </prelude> does not split internal # heading
+    const preRes = render(
+      <XMarkdown content={'<pre><code></prelude>\n\n# not heading\n</code></pre>'} />,
+    );
+    expect(preRes.container.querySelector('h1')).toBeNull();
+
+    // 4. Fence closing marker followed by NBSP stays inside code block
+    const nbspFence = render(<XMarkdown content={'```txt\n```\u00A0\n# still code\n```\n'} />);
+    expect(nbspFence.container.querySelector('h1')).toBeNull();
+    expect(nbspFence.container.querySelector('code')?.textContent).toContain('# still code');
+
+    // 5. List item with indented fence keeps subsequent item in a single list
+    const listFence = render(
+      <XMarkdown content={'- item 1\n\n  ```js\n  const x = 1;\n  ```\n\n- item 2\n'} />,
+    );
+    expect(listFence.container.querySelectorAll('ul')).toHaveLength(1);
+    expect(listFence.container.querySelectorAll('li')).toHaveLength(2);
+
+    // 6. Initial indented code block spanning a blank line stays a single <pre>
+    const indented = render(<XMarkdown content={'    a\n\n    b\n'} />);
+    expect(indented.container.querySelectorAll('pre')).toHaveLength(1);
+  });
+
+  it('detects container & multi-line reference definitions and avoids O(n^2) re-lexing on continuation lines', () => {
+    const bqDef = render(
+      <XMarkdown
+        content={
+          '[go][ref1] and [go2][ref2]\n\n> [ref1]: https://one.example\n\n[ref2]:\n  https://two.example'
+        }
+        streaming={{ hasNextChunk: false, incremental: true }}
+      />,
+    );
+    const anchors = bqDef.container.querySelectorAll('a');
+    expect(anchors).toHaveLength(2);
+    expect(anchors[0]).toHaveAttribute('href', 'https://one.example');
+    expect(anchors[1]).toHaveAttribute('href', 'https://two.example');
+
+    const continuationLines = [
+      'Leading paragraph line',
+      ...Array.from({ length: 1200 }, (_, i) => `[k${i}]: not-a-def-${i}`),
+    ].join('\n');
+    const t0 = performance.now();
+    const res = render(<XMarkdown content={continuationLines} />);
+    const elapsed = performance.now() - t0;
+    expect(res.container.querySelectorAll('p')).toHaveLength(1);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it('respects stateful katexOptions.macros mutations and incremental.minSectionChars', () => {
+    const macros: Record<string, string> = { '\\val': 'a' };
+    const cfg = { extensions: Latex({ katexOptions: { macros, trust: true } }) };
+    const mathRes = render(
+      <XMarkdown content={'$\\val$\n\n$\\gdef\\val{b}$\n\n$\\val$'} config={cfg} />,
+    );
+    const formulas = Array.from(mathRes.container.querySelectorAll('.inline-katex'));
+    expect(formulas[0].textContent).toContain('a');
+    expect(formulas[2].textContent).toContain('b');
+
+    // minSectionChars keeps short paragraphs merged while streaming so custom components stay unfrozen
+    let pRenders = 0;
+    const CustomP = ({ domNode: _d, streamStatus: _s, children, ...rest }: ComponentProps) => {
+      pRenders += 1;
+      return <p {...rest}>{children}</p>;
+    };
+    const { rerender } = render(
+      <XMarkdown
+        content={'short 1\n\nshort 2'}
+        streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
+        components={{ p: CustomP }}
+      />,
+    );
+    const before = pRenders;
+    act(() => {
+      rerender(
+        <XMarkdown
+          content={'short 1\n\nshort 2 more'}
+          streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
+          components={{ p: CustomP }}
+        />,
+      );
+    });
+    // Both paragraphs stayed in one combined section (< 10000 chars), so both re-rendered
+    expect(pRenders - before).toBe(2);
   });
 });
