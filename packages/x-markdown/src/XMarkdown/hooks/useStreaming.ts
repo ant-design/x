@@ -218,7 +218,9 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
     isStreamingValid: (markdown: string) =>
       (markdown[1] === '[' && isLinkTextOpen(markdown, 1)) ||
       STREAM_INCOMPLETE_REGEX.image.some((re) => re.test(markdown)),
-    getCommitPrefix: getPrefixBeforeMarker,
+    // A "!" without "[" is text, and the character after it may start its own token.
+    getCommitPrefix: (pending: string) =>
+      pending.length > 1 && pending[1] !== '[' ? '!' : getPrefixBeforeMarker(pending),
   },
   [StreamCacheTokenType.Html]: {
     tokenType: StreamCacheTokenType.Html,
