@@ -1,7 +1,9 @@
 import { Lexer } from 'marked';
 import { detectUnclosedComponentTags } from './detectUnclosedComponentTags';
 
-const ATX_HEADING_COL0 = /^#{1,6}[ \t]/;
+const ATX_HEADING_COL0 = /^#{1,6}(?:[ \t]|$)/;
+const ATX_HEADING_ANY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const BLANK_MD_LINE = /^[ \t]*$/;
 const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const LIST_ITEM_OPEN = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -279,7 +281,7 @@ export class IncrementalBlockSplitter {
 
   private trackDefinitionOnLine(line: string) {
     const { stripped, bqDepth, hadListMarker } = stripContainerMarkers(line);
-    if (stripped.trim() === '') {
+    if (BLANK_MD_LINE.test(stripped)) {
       this.clearDefCandidate();
       this.inParagraphForDef = false;
       this.prevBqDepth = bqDepth;
@@ -330,8 +332,12 @@ export class IncrementalBlockSplitter {
       }
     }
 
-    // Headings and thematic breaks close immediately and do not leave an open paragraph
-    if (ATX_HEADING_COL0.test(stripped) || THEMATIC_BREAK.test(stripped)) {
+    // Headings (ATX, empty ATX, or Setext underline closing a paragraph) and thematic breaks do not leave an open paragraph
+    if (
+      ATX_HEADING_ANY.test(stripped) ||
+      THEMATIC_BREAK.test(stripped) ||
+      (this.inParagraphForDef && SETEXT_UNDERLINE.test(stripped))
+    ) {
       this.inParagraphForDef = false;
     } else {
       this.inParagraphForDef = true;
@@ -339,8 +345,7 @@ export class IncrementalBlockSplitter {
   }
 
   private consumeCompletedLine(text: string, line: string, lineStart: number) {
-    const trimmed = line.trim();
-    const isBlank = trimmed === '';
+    const isBlank = BLANK_MD_LINE.test(line);
 
     // 1. Inside an open code fence
     if (this.fence) {

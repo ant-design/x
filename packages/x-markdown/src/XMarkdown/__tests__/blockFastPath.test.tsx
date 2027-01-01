@@ -321,6 +321,9 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
 
     const unsafeTag = render(<XMarkdown content="Paragraph body" paragraphTag={'script' as any} />);
     expect(unsafeTag.container.querySelector('script')).toBeNull();
+
+    const voidTag = render(<XMarkdown content="Void paragraph" paragraphTag="br" />);
+    expect(voidTag.container).toHaveTextContent('Void paragraph');
   });
 
   it('handles splitter edge cases: custom block extensions, non-Latex $$, <pre> prefixes, NBSP fence, list fence, and indented code', () => {
@@ -375,21 +378,47 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     // 6. Initial indented code block spanning a blank line stays a single <pre>
     const indented = render(<XMarkdown content={'    a\n\n    b\n'} />);
     expect(indented.container.querySelectorAll('pre')).toHaveLength(1);
+
+    // 7. NBSP-only line stays inside paragraph rather than splitting as a blank line
+    const nbspLine = render(<XMarkdown content={'one\n\u00A0\nnext\n'} />);
+    expect(nbspLine.container.querySelectorAll('p')).toHaveLength(1);
+
+    // 8. Stateful custom renderer runs in document order without cross-block deduplication
+    let seq = 0;
+    const stateful = render(
+      <XMarkdown
+        content={'# Repeated\n\n# Repeated\n\n# Final\n'}
+        config={{
+          renderer: {
+            heading({ text, depth }) {
+              seq += 1;
+              return `<h${depth} id="h-${seq}">${text}</h${depth}>\n`;
+            },
+          },
+        }}
+      />,
+    );
+    expect(Array.from(stateful.container.querySelectorAll('h1')).map((h) => h.id)).toEqual([
+      'h-1',
+      'h-2',
+      'h-3',
+    ]);
   });
 
-  it('detects container & multi-line reference definitions and avoids O(n^2) re-lexing on continuation lines', () => {
+  it('detects container, Setext-followed & multi-line reference definitions and avoids O(n^2) re-lexing', () => {
     const bqDef = render(
       <XMarkdown
         content={
-          '[go][ref1] and [go2][ref2]\n\n> [ref1]: https://one.example\n\n[ref2]:\n  https://two.example'
+          '[go][ref1] and [go2][ref2] and [go3][ref3]\n\n> [ref1]: https://one.example\n\n[ref2]:\n  https://two.example\n\nHeading\n===\n[ref3]: https://three.example\n'
         }
         streaming={{ hasNextChunk: false, incremental: true }}
       />,
     );
     const anchors = bqDef.container.querySelectorAll('a');
-    expect(anchors).toHaveLength(2);
+    expect(anchors).toHaveLength(3);
     expect(anchors[0]).toHaveAttribute('href', 'https://one.example');
     expect(anchors[1]).toHaveAttribute('href', 'https://two.example');
+    expect(anchors[2]).toHaveAttribute('href', 'https://three.example');
 
     const continuationLines = [
       'Leading paragraph line',
@@ -418,24 +447,37 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
       pRenders += 1;
       return <p {...rest}>{children}</p>;
     };
+    const stableComponents = { p: CustomP };
     const { rerender } = render(
       <XMarkdown
-        content={'short 1\n\nshort 2'}
+        content={'short 1\n\nshort 2\n'}
         streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
-        components={{ p: CustomP }}
+        components={stableComponents}
       />,
     );
     const before = pRenders;
     act(() => {
       rerender(
         <XMarkdown
-          content={'short 1\n\nshort 2 more'}
+          content={'short 1\n\nshort 2\nmore'}
           streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
-          components={{ p: CustomP }}
+          components={stableComponents}
         />,
       );
     });
-    // Both paragraphs stayed in one combined section (< 10000 chars), so both re-rendered
+    // Both paragraphs stayed in one combined section (< 10000 chars), so both re-rendered (vs 1 when split)
     expect(pRenders - before).toBe(2);
+
+    // Stateful global/sticky ALLOWED_URI_REGEXP does not corrupt entity-decoded query params
+    const globalUri = render(
+      <XMarkdown
+        content="[ok](https://example.com/?a=1&amp;b=2)"
+        dompurifyConfig={{ ALLOWED_URI_REGEXP: /^https:/gi }}
+      />,
+    );
+    expect(globalUri.container.querySelector('a')).toHaveAttribute(
+      'href',
+      'https://example.com/?a=1&b=2',
+    );
   });
 });

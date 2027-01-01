@@ -37,6 +37,8 @@ const STANDARD_HTML_TAGS = new Set([
   'del',
 ]);
 
+const VOID_HTML_TAGS = new Set(['br', 'hr', 'img']);
+
 const FAST_SUPPORTED_TOKEN_TYPES = new Set([
   'space',
   'heading',
@@ -130,6 +132,9 @@ function isFastSafeUri(rawUri: string, customAllowedRegexp?: RegExp): boolean {
   if (!rawUri) return true;
   if (hasControlOrWhitespace(rawUri)) return false;
   if (customAllowedRegexp) {
+    if (customAllowedRegexp.global || customAllowedRegexp.sticky) {
+      customAllowedRegexp.lastIndex = 0;
+    }
     return customAllowedRegexp.test(rawUri);
   }
   return SAFE_FAST_URI.test(rawUri);
@@ -294,7 +299,7 @@ export class FastBlockEngine {
     const purifyCfg = renderer.getUserDompurifyConfig();
     this.customUriRegexp = purifyCfg?.ALLOWED_URI_REGEXP;
     const pTag = (parser.options.paragraphTag || 'p').toLowerCase();
-    const isSafeParagraphTag = STANDARD_HTML_TAGS.has(pTag);
+    const isSafeParagraphTag = STANDARD_HTML_TAGS.has(pTag) && !VOID_HTML_TAGS.has(pTag);
     this.canUseTokenFastPath =
       parser.canFastLex &&
       renderer.canFastRender &&
@@ -369,7 +374,7 @@ export class FastBlockEngine {
   ): ReactNode {
     if (!blockContent) return null;
 
-    if (!injectTail && isFinalCompleteBlock) {
+    if (!injectTail && isFinalCompleteBlock && this.parser.canFastLex) {
       const cached = this.blockCache.get(blockContent);
       if (cached) {
         if (cached.staticNode !== null) {
@@ -423,7 +428,12 @@ export class FastBlockEngine {
     const html = this.parser.parse(blockContent, { injectTail });
     if (!html) return null;
 
-    if (!injectTail && isFinalCompleteBlock && !this.parser.hasStatefulLatexMacros) {
+    if (
+      !injectTail &&
+      isFinalCompleteBlock &&
+      this.parser.canFastLex &&
+      !this.parser.hasStatefulLatexMacros
+    ) {
       const tokens = this.parser.lex(blockContent);
       const tailKind = inspectBlockTailKind(tokens).kind;
       const hasAnyCustom = this.customComponentSet.size > 0 && this.htmlMayTouchCustom(html);
@@ -455,6 +465,14 @@ export class FastBlockEngine {
     options: { injectTail: boolean; freezeCustomComponents: boolean },
   ): ReactNode {
     if (!content) return null;
+    if (!this.parser.canFastLex) {
+      return this.renderSingleBlock(
+        content,
+        options.injectTail,
+        false,
+        options.freezeCustomComponents,
+      );
+    }
     const blocks = this.splitBlocks(content);
     if (blocks.length <= 1) {
       return this.renderSingleBlock(
@@ -893,13 +911,15 @@ export class FastBlockEngine {
         }
         case 'link': {
           const link = t as Tokens.Link;
-          const href =
-            resolveFastUrl(
-              link.href,
-              Boolean(this.parser.options.openLinksInNewTab),
-              this.customUriRegexp,
-            ) ?? link.href;
-          const attribs: Record<string, string> = { href };
+          const resolvedHref = resolveFastUrl(
+            link.href,
+            Boolean(this.parser.options.openLinksInNewTab),
+            this.customUriRegexp,
+          );
+          if (resolvedHref === null) {
+            throw new Error('Fallback to HTML sanitizer for link');
+          }
+          const attribs: Record<string, string> = { href: resolvedHref };
           if (link.title) {
             attribs.title = tryDecodeTextEntities(link.title) ?? link.title;
           }
@@ -914,9 +934,12 @@ export class FastBlockEngine {
         }
         case 'image': {
           const img = t as Tokens.Image;
-          const src = resolveFastUrl(img.href, false, this.customUriRegexp) ?? img.href;
+          const resolvedSrc = resolveFastUrl(img.href, false, this.customUriRegexp);
+          if (resolvedSrc === null) {
+            throw new Error('Fallback to HTML sanitizer for image');
+          }
           const alt = tryDecodeTextEntities(img.text) ?? img.text;
-          const attribs: Record<string, string> = { alt, src };
+          const attribs: Record<string, string> = { alt, src: resolvedSrc };
           if (img.title) {
             attribs.title = tryDecodeTextEntities(img.title) ?? img.title;
           }
