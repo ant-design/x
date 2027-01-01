@@ -151,8 +151,8 @@ const Latex = (options?: LatexOption): TokenizerAndRendererExtension[] => {
   const blockRenderer = createRenderer(katexOptions, true);
   const inlineExt = inlineKatex(inlineRenderer, replaceAlignStart);
   const blockExt = blockKatex(blockRenderer, replaceAlignStart);
-  Object.defineProperty(inlineExt, LATEX_EXTENSION_BRAND, { value: true });
-  Object.defineProperty(blockExt, LATEX_EXTENSION_BRAND, { value: true });
+  Object.defineProperty(inlineExt, LATEX_EXTENSION_BRAND, { value: true, enumerable: true });
+  Object.defineProperty(blockExt, LATEX_EXTENSION_BRAND, { value: true, enumerable: true });
   return [inlineExt, blockExt];
 };
 

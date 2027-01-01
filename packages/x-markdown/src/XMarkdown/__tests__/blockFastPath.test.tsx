@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import React, { useEffect } from 'react';
 import XMarkdown from '../../index';
 import Latex from '../../plugins/Latex';
+import Parser from '../core/Parser';
 import type { ComponentProps } from '../interface';
 
 jest.mock('katex/dist/katex.min.css', () => ({}));
@@ -212,5 +213,21 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     expect(link).not.toBeNull();
     expect(link).toHaveAttribute('href', 'https://x.ant.design');
     expect(link).toHaveTextContent('Ant Design X');
+  });
+
+  it('preserves fast-lex eligibility when callers shallow-clone Latex() extensions', () => {
+    const wrappedExtensions = Latex({ katexOptions: { strict: false } }).map((ext) => ({
+      ...ext,
+    }));
+    const parser = new Parser({ markedConfig: { extensions: wrappedExtensions } });
+    expect(parser.canFastLex).toBe(true);
+
+    const { container } = render(
+      <XMarkdown
+        content={'Inline \\(x^2 + y^2\\) and block:\n\n$$\nE = mc^2\n$$'}
+        config={{ extensions: wrappedExtensions }}
+      />,
+    );
+    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(2);
   });
 });
