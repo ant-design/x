@@ -85,3 +85,21 @@ describe('#1988 inline construct right after a list marker', () => {
       expectOutput('[text](htt', `<incomplete-link data-raw="${raw('[text](htt')}" />`));
   });
 });
+
+describe('brackets that are not a link must not hide the text after them', () => {
+  it.each([
+    'See [1] for details',
+    'arr[0] = 5; arr[1] = 6',
+    '- [1] First source',
+    '- [Note] text',
+    'wow![1] more',
+  ])('%s', (input) => expectOutput(input, input));
+
+  it.each(['[1]', '[[PDF] Title', '[a [b', '[a\\]b', '[[1]](htt', '[1][2](htt'])(
+    '%s may still be a link',
+    (link) => expectOutput(link, `<incomplete-link data-raw="${raw(link)}" />`),
+  );
+
+  it('releases the text once an inner link is complete', () =>
+    expectOutput('[see [docs](https://x.y) and', '[see [docs](https://x.y) and'));
+});

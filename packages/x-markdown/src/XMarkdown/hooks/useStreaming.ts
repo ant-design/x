@@ -123,8 +123,16 @@ const HEADING_LINE = /^#{1,6}(?:[ \t]|$)/;
 // Validates whether a token is still incomplete in the streaming context.
 // Returns true if the token is syntactically incomplete; false if it is complete or invalid.
 const STREAM_INCOMPLETE_REGEX = {
-  image: [/^!\[[^\]\r\n]{0,1000}$/, /^!\[[^\r\n]{0,1000}\]\(*[^)\r\n]{0,1000}$/],
-  link: [/^\[[^\]\r\n]{0,1000}$/, /^\[[^\r\n]{0,1000}\]\(*[^)\r\n]{0,1000}$/],
+  // regex1: the text is open, closed brackets in it are fine ("[a [b] c").
+  // regex2: the text is closed and only "(" or "[" may follow, so "[1] text" is not a link.
+  image: [
+    /^!\[(?:\\\]?|[^[\]\\\r\n]|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000})?$/,
+    /^!\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/,
+  ],
+  link: [
+    /^\[(?:\\\]?|[^[\]\\\r\n]|\[[^\]\r\n]{0,1000}\](?!\()){0,1000}(?:\[[^\]\r\n]{0,1000})?$/,
+    /^\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/,
+  ],
   html: [/^<\/$/, /^<\/?[a-zA-Z][a-zA-Z0-9-]{0,100}[^>\r\n]{0,1000}$/],
   commonEmphasis: [/^(\*{1,3}|_{1,3})(?!\s)(?!.*\1$)[^\r\n]{0,1000}$/],
   // regex2 matches cases like "- **" (list item with emphasis start).
@@ -207,7 +215,8 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
         // during streaming would settle "[x]" before its "(" arrives.
         if (/^\[[ xX]\]\s/.test(rest)) return false; // settled task marker -> commit as text
         if (/\]\(/.test(rest)) return false; // link confirmed ("](" present) -> hand over
-        return true; // still ambiguous ("[", "[x]", "[label") -> keep pending
+        // still ambiguous ("[", "[x]", "[label") -> keep pending, "[label] text" -> commit
+        return STREAM_INCOMPLETE_REGEX.link.some((re) => re.test(rest));
       }
       return false;
     },
