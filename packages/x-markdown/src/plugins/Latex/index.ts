@@ -8,6 +8,9 @@ const inlineRuleNonStandard = /^(?:\\\(([\s\S]{1,10000}?)\\\)|\\\[((?:\\.|[^\\])
 const blockRule =
   /^(\${1,2})\n([\s\S]{1,10000}?)\n\1(?:\s*(?:\n|$))|^\\\[((?:\\.|[^\\]){1,10000}?)\\\]/;
 
+const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
+const MAX_KATEX_CACHE_SIZE = 512;
+
 type LatexOption = {
   katexOptions?: KatexOptions;
   replaceAlignStart?: boolean;
@@ -37,11 +40,32 @@ function isValidInlineDollarMatch(match: RegExpMatchArray, src: string) {
 }
 
 function createRenderer(options: KatexOptions, newlineAfter: boolean) {
-  return (token: Token) =>
-    katex.renderToString(token.text, {
-      ...options,
-      displayMode: token.displayMode,
-    }) + (newlineAfter ? '\n' : '');
+  const cache = new Map<string, string>();
+
+  return (token: Token) => {
+    const cacheKey = `${token.displayMode ? '1' : '0'}\0${token.text}`;
+    const cached = cache.get(cacheKey);
+    if (cached !== undefined) {
+      cache.delete(cacheKey);
+      cache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const rendered =
+      katex.renderToString(token.text, {
+        ...options,
+        displayMode: token.displayMode,
+      }) + (newlineAfter ? '\n' : '');
+
+    if (cache.size >= MAX_KATEX_CACHE_SIZE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(cacheKey, rendered);
+    return rendered;
+  };
 }
 
 function inlineKatex(renderer: Render, replaceAlignStart: boolean) {
@@ -125,10 +149,11 @@ const Latex = (options?: LatexOption): TokenizerAndRendererExtension[] => {
 
   const inlineRenderer = createRenderer(katexOptions, true);
   const blockRenderer = createRenderer(katexOptions, true);
-  return [
-    inlineKatex(inlineRenderer, replaceAlignStart),
-    blockKatex(blockRenderer, replaceAlignStart),
-  ];
+  const inlineExt = inlineKatex(inlineRenderer, replaceAlignStart);
+  const blockExt = blockKatex(blockRenderer, replaceAlignStart);
+  Object.defineProperty(inlineExt, LATEX_EXTENSION_BRAND, { value: true });
+  Object.defineProperty(blockExt, LATEX_EXTENSION_BRAND, { value: true });
+  return [inlineExt, blockExt];
 };
 
 export default Latex;

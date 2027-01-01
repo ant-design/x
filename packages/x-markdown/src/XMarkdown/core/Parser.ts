@@ -35,7 +35,12 @@ const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 const codePointBefore = (text: string, end: number) => {
   let i = end - 1;
   if (isVariationSelector(text, i)) i -= 1;
-  else if (text.charCodeAt(i - 1) === 0xdb40 && text.charCodeAt(i) >= 0xdd00 && text.charCodeAt(i) <= 0xddef) i -= 2;
+  else if (
+    text.charCodeAt(i - 1) === 0xdb40 &&
+    text.charCodeAt(i) >= 0xdd00 &&
+    text.charCodeAt(i) <= 0xddef
+  )
+    i -= 2;
   if (i < 0) return undefined;
   if (isLow(text.charCodeAt(i)) && isHigh(text.charCodeAt(i - 1))) return text.codePointAt(i - 1);
   return text.charCodeAt(i);
@@ -105,6 +110,7 @@ const TAIL_MARKER = Symbol('tailMarker');
 const PLACEHOLDER_PREFIX = '\uE000X_MD_NL_';
 const PLACEHOLDER_SUFFIX = '\uE001';
 const PLACEHOLDER_REGEX = /\uE000X_MD_NL_\d+\uE001/g;
+const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
 
 // Type for tokens that can be marked for tail injection
 type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
@@ -112,11 +118,53 @@ type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
 class Parser {
   options: ParserOptions;
   markdownInstance: Marked;
+  public readonly canSplitBlocks: boolean;
+  public readonly canFastLex: boolean;
+  private inlineLatexRenderer?: (token: any) => string;
+  private blockLatexRenderer?: (token: any) => string;
   private injectTail = false;
 
   constructor(options: ParserOptions = {}) {
     this.options = options;
     this.markdownInstance = new Marked();
+
+    const cfg = options.markedConfig;
+    const extensions = cfg?.extensions;
+    let allExtensionsBrandedLatex = true;
+    if (Array.isArray(extensions)) {
+      for (const ext of extensions) {
+        if (!ext || !(ext as unknown as Record<symbol, boolean>)[LATEX_EXTENSION_BRAND]) {
+          allExtensionsBrandedLatex = false;
+        } else if (
+          ext.name === 'inlineKatex' &&
+          'renderer' in ext &&
+          typeof ext.renderer === 'function'
+        ) {
+          this.inlineLatexRenderer = ext.renderer as (token: any) => string;
+        } else if (
+          ext.name === 'blockKatex' &&
+          'renderer' in ext &&
+          typeof ext.renderer === 'function'
+        ) {
+          this.blockLatexRenderer = ext.renderer as (token: any) => string;
+        }
+      }
+    } else if (extensions) {
+      allExtensionsBrandedLatex = false;
+    }
+
+    this.canSplitBlocks =
+      !options.protectCustomTagNewlines &&
+      !options.disableCustomTagBlockMarkdown &&
+      !cfg?.hooks &&
+      !cfg?.async;
+
+    this.canFastLex =
+      this.canSplitBlocks &&
+      !options.escapeRawHtml &&
+      !cfg?.renderer &&
+      !cfg?.walkTokens &&
+      allExtensionsBrandedLatex;
 
     this.configureLinkRenderer();
     this.configureParagraphRenderer();
@@ -126,6 +174,20 @@ class Parser {
     this.configureCjkFriendly();
     // User config at last
     this.markdownInstance.use(options.markedConfig || {});
+  }
+
+  public lex(content: string): Token[] {
+    return this.markdownInstance.lexer(content);
+  }
+
+  public renderLatexToken(token: any, isInline: boolean): string {
+    if (isInline && this.inlineLatexRenderer) {
+      return this.inlineLatexRenderer(token);
+    }
+    if (!isInline && this.blockLatexRenderer) {
+      return this.blockLatexRenderer(token);
+    }
+    return '';
   }
 
   /**

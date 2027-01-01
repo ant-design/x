@@ -1,4 +1,3 @@
-import Parser from './Parser';
-import Renderer from './Renderer';
-
-export { Parser, Renderer };
+export { FastBlockEngine } from './FastBlockEngine';
+export { default as Parser } from './Parser';
+export { default as Renderer } from './Renderer';

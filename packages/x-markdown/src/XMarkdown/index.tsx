@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import React, { useMemo, useRef } from 'react';
-import { Parser, Renderer } from './core';
+import { FastBlockEngine, Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
 import { useHighlightFade, useHighlightFadeSupported } from './hooks/useHighlightFade';
@@ -54,12 +54,42 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   // ============================ Streaming ============================
   // The typewriter runs first so that what reaches the streaming cache is
   // always a prefix of the previous value.
-  const pacedContent = useTypewriter(
-    content || children || '',
-    streaming?.typewriter,
-    !!streaming?.hasNextChunk,
-  );
-  const { output, sections } = useStreamingCore(pacedContent, { streaming, components });
+  const rawContent = content || children || '';
+  const pacedContent = useTypewriter(rawContent, streaming?.typewriter, !!streaming?.hasNextChunk);
+  const { output } = useStreamingCore(pacedContent, { streaming, components });
+
+  // Track active incremental streaming sessions so `keepSectionsOnEnd` (default
+  // true) preserves mounted block subtrees across the `hasNextChunk: true -> false`
+  // transition even when the document had no ATX headings.
+  const incrementalSessionRef = useRef<{ active: boolean; lastInput: string }>({
+    active: false,
+    lastInput: '',
+  });
+  const incrementalOpt = streaming?.incremental;
+  const keepSectionsOnEnd =
+    typeof incrementalOpt === 'object' ? incrementalOpt.keepSectionsOnEnd !== false : true;
+  const hasNextChunk = !!streaming?.hasNextChunk;
+
+  let useIncrementalBlocks = false;
+  if (typeof rawContent === 'string' && rawContent.length > 0 && incrementalOpt) {
+    if (hasNextChunk) {
+      incrementalSessionRef.current = {
+        active: true,
+        lastInput: typeof pacedContent === 'string' ? pacedContent : '',
+      };
+      useIncrementalBlocks = true;
+    } else if (
+      keepSectionsOnEnd &&
+      incrementalSessionRef.current.active &&
+      rawContent.startsWith(incrementalSessionRef.current.lastInput)
+    ) {
+      useIncrementalBlocks = true;
+    } else {
+      incrementalSessionRef.current = { active: false, lastInput: '' };
+    }
+  } else if (!rawContent) {
+    incrementalSessionRef.current = { active: false, lastInput: '' };
+  }
 
   // ============================ Merge components with xmd-tail ============================
   const mergedComponents = useMemo(() => {
@@ -145,34 +175,42 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     ],
   );
 
-  const htmlString = useMemo(() => {
-    if (!output || sections) {
-      return '';
+  const engine = useMemo(() => new FastBlockEngine(parser, renderer), [parser, renderer]);
+
+  const blocks = useMemo(() => {
+    if (!output || !useIncrementalBlocks) {
+      return null;
     }
+    const split = engine.splitBlocks(output);
+    return split.length > 0 ? split : null;
+  }, [output, useIncrementalBlocks, engine]);
 
-    return parser.parse(output, { injectTail: !!shouldShowTail });
-  }, [output, sections, parser, shouldShowTail]);
-
-  const renderedContent = useMemo(
-    () => (htmlString ? renderer.render(htmlString) : null),
-    [htmlString, renderer],
-  );
+  const renderedContent = useMemo(() => {
+    if (!output || blocks) {
+      return null;
+    }
+    return engine.renderDocument(output, {
+      injectTail: !!shouldShowTail,
+      freezeCustomComponents: !streaming,
+    });
+  }, [output, blocks, engine, shouldShowTail, streaming]);
 
   if (!output) {
     return null;
   }
 
-  // Sections are rendered as siblings inside the same root element, so the
+  const tailBlockIndex = blocks && shouldShowTail ? engine.resolveTailBlockIndex(blocks) : -1;
+
+  // Blocks are rendered as siblings inside the same root element, so the
   // DOM is identical to the whole-document render; only the React tree differs.
-  const sectionedContent = sections
-    ? sections.map((section, index) => (
+  const sectionedContent = blocks
+    ? blocks.map((block, index) => (
         <Section
-          // Sections are positional: section N is stable once section N+1 exists.
           key={index}
-          content={section}
-          parser={parser}
-          renderer={renderer}
-          injectTail={!!shouldShowTail && index === sections.length - 1}
+          content={block}
+          engine={engine}
+          isComplete={index < blocks.length - 1}
+          injectTail={index === tailBlockIndex}
         />
       ))
     : null;

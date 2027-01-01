@@ -144,14 +144,36 @@ function createPatchedDOMPurify(): typeof DOMPurify {
 
 class Renderer {
   private readonly options: RendererOptions;
+  private readonly cachedPurifyConfig: DOMPurifyConfig;
+  private readonly customComponentNames: string[];
+  public readonly canFastRender: boolean;
   private static readonly NON_WHITESPACE_REGEX = /[^\r\n\s]+/;
+  private static readonly EMPTY_UNCLOSED_SET = new Set<string>();
 
   constructor(options: RendererOptions) {
     this.options = options;
+    this.customComponentNames = Object.keys(this.options.components ?? {});
+    this.cachedPurifyConfig = this.configureDOMPurify();
+    this.canFastRender = !options.streaming?.enableAnimation;
+  }
+
+  public getComponents(): XMarkdownProps['components'] {
+    return this.options.components;
+  }
+
+  public getComponentsProps(): XMarkdownProps['componentsProps'] {
+    return this.options.componentsProps;
+  }
+
+  public getUserDompurifyConfig(): DOMPurifyConfig | undefined {
+    return this.options.dompurifyConfig;
   }
 
   private detectUnclosedTags(htmlString: string): Set<string> {
-    return detectUnclosedComponentTags(htmlString, Object.keys(this.options.components ?? {}));
+    if (this.customComponentNames.length === 0 || !htmlString.includes('<')) {
+      return Renderer.EMPTY_UNCLOSED_SET;
+    }
+    return detectUnclosedComponentTags(htmlString, this.customComponentNames);
   }
 
   /**
@@ -269,7 +291,7 @@ class Renderer {
   public processHtml(htmlString: string): React.ReactNode {
     const unclosedTags = this.detectUnclosedTags(htmlString);
     const cidRef = { current: 0, tagIndexes: {} };
-    const purifyConfig = this.configureDOMPurify();
+    const purifyConfig = this.cachedPurifyConfig;
     const replace = this.createReplaceElement(unclosedTags, cidRef);
 
     // SSR / no DOM: DOMPurify requires a browser DOM, so fall back to pure-JS
@@ -285,6 +307,35 @@ class Renderer {
 
     // Use DOMPurify to clean HTML while preserving custom components and target attributes
     const cleanHtml = purify.sanitize(htmlString, purifyConfig);
+
+    return parseHtml(cleanHtml, { replace });
+  }
+
+  public sanitizeAndRender(htmlString: string): { cleanHtml: string; node: React.ReactNode } {
+    const unclosedTags = this.detectUnclosedTags(htmlString);
+    const cidRef = { current: 0, tagIndexes: {} };
+    const purifyConfig = this.cachedPurifyConfig;
+    const replace = this.createReplaceElement(unclosedTags, cidRef);
+
+    if (typeof DOMPurify.sanitize !== 'function') {
+      const cleanNodes = sanitizeHtmlToDomForSSR(htmlString, purifyConfig);
+      return { cleanHtml: htmlString, node: domToReact(cleanNodes, { replace }) };
+    }
+
+    const purify = createPatchedDOMPurify();
+    const cleanHtml = purify.sanitize(htmlString, purifyConfig);
+    return { cleanHtml, node: parseHtml(cleanHtml, { replace }) };
+  }
+
+  public renderSanitizedHtml(cleanHtml: string): React.ReactNode {
+    if (!cleanHtml) return null;
+    const cidRef = { current: 0, tagIndexes: {} };
+    const replace = this.createReplaceElement(Renderer.EMPTY_UNCLOSED_SET, cidRef);
+
+    if (typeof DOMPurify.sanitize !== 'function') {
+      const cleanNodes = sanitizeHtmlToDomForSSR(cleanHtml, this.cachedPurifyConfig);
+      return domToReact(cleanNodes, { replace });
+    }
 
     return parseHtml(cleanHtml, { replace });
   }
