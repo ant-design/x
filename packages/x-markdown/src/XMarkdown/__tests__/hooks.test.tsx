@@ -212,6 +212,26 @@ const streamingTestCases = [
     output: '<div><span>text</span></div>',
   },
   {
+    title: 'less-than sign in text - When a<b, the left side is smaller',
+    input: 'When a<b, the left side is smaller',
+    output: 'When a<b, the left side is smaller',
+  },
+  {
+    title: 'less-than sign in text - P(x<y) = 0.5',
+    input: 'P(x<y) = 0.5',
+    output: 'P(x<y) = 0.5',
+  },
+  {
+    title: 'less-than sign in text - Map<string, number',
+    input: 'Map<string, number',
+    output: 'Map<string, number',
+  },
+  {
+    title: 'less-than sign in text - 当a<b时，结果为真',
+    input: '当a<b时，结果为真',
+    output: '当a<b时，结果为真',
+  },
+  {
     title: 'incomplete inline code with streaming enabled',
     input: '`console.log("hello")',
     output: '', // 实际实现会过滤掉不完整的行内代码
