@@ -174,6 +174,9 @@ const isLinkTextOpen = (markdown: string, start: number): boolean => {
 const getPrefixBeforeMarker = (pending: string): string | null =>
   /(?:^!|\])[!<*_`]$/.test(pending) ? pending.slice(0, -1) : null;
 
+/** A table row starts its line, apart from indentation, blockquote and list markers. */
+const TABLE_LINE_START = /^(?:[ \t>]|[-+*][ \t]|\d{1,9}[.)][ \t])*\|$/;
+
 /** Header + delimiter row shape check. Cost is bounded by those two rows, not by pending. */
 const isTableShapeValid = (header: string, separator: string) => {
   const trimmedHeader = header.trim();
@@ -300,6 +303,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
       const rest = pending.slice(listPrefix.length);
       if (rest.startsWith('`')) return listPrefix; // inline code
       if (rest.startsWith('![')) return listPrefix; // image
+      if (rest.startsWith('|')) return listPrefix; // table
       // link: "](" present and not a settled GFM task marker
       if (rest.startsWith('[') && /\]\(/.test(rest) && !/^\[[ xX]\]\s/.test(rest)) {
         return listPrefix;
@@ -309,7 +313,8 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
   },
   [StreamCacheTokenType.Table]: {
     tokenType: StreamCacheTokenType.Table,
-    isStartOfToken: (markdown: string) => markdown.startsWith('|'),
+    isStartOfToken: (markdown: string, cache: StreamCache) =>
+      markdown.startsWith('|') && TABLE_LINE_START.test(cache.fence.linePrefix),
     isStreamingValid: (_markdown: string, cache: StreamCache) => isTableInComplete(cache.table),
   },
   [StreamCacheTokenType.InlineCode]: {
