@@ -128,7 +128,13 @@ const STREAM_INCOMPLETE_REGEX = {
   // The text is closed and only "(" or "[" may follow. Open text: see isLinkTextOpen.
   image: [/^!\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/],
   link: [/^\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/],
-  html: [/^<\/$/, /^<\/?[a-zA-Z][a-zA-Z0-9-]{0,100}[^>\r\n]{0,1000}$/],
+  // A tag name ends at a space or "/". The others may become <me@x.y> or <https://x.y>.
+  html: [
+    /^<\/$/,
+    /^<\/?[a-zA-Z][\w:.-]{0,100}(?:[ \t/][^>\r\n]{0,1000})?$/,
+    /^<[a-zA-Z][\w.!#$%&'*+/=?^`{|}~-]{0,63}(?:@[a-zA-Z0-9.-]{0,255})?$/,
+    /^<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]{0,1000}$/,
+  ],
   commonEmphasis: [/^(\*{1,3}|_{1,3})(?!\s)(?!.*\1$)[^\r\n]{0,1000}$/],
   // regex2 matches cases like "- **" (list item with emphasis start).
   list: [/^[-+*]\s{0,3}$/, /^[-+*]\s{1,3}(\*{1,3}|_{1,3})(?!\s)(?!.*\1$)[^\r\n]{0,1000}$/],
