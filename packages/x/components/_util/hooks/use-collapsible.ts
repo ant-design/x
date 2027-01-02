@@ -73,14 +73,13 @@ const useCollapsible: UseCollapsible = (collapsible, prefixCls, rootPrefixCls) =
 
   // ============================ Event ============================
   const onItemExpand = (curKey: string) => {
-    setMergedExpandedKeys((preKeys) => {
-      const targetPreKeys = isThoughtChainUnControlled ? preKeys : customizeExpandedKeys;
-      const keys = targetPreKeys.includes(curKey)
-        ? targetPreKeys.filter((key) => key !== curKey)
-        : [...targetPreKeys, curKey];
-      customizeOnExpand?.(keys);
-      return keys;
-    });
+    const targetPreKeys = isThoughtChainUnControlled ? mergedExpandedKeys : customizeExpandedKeys;
+    const keys = targetPreKeys.includes(curKey)
+      ? targetPreKeys.filter((key) => key !== curKey)
+      : [...targetPreKeys, curKey];
+
+    setMergedExpandedKeys(keys);
+    customizeOnExpand?.(keys);
   };
 
   // ============================ Motion ============================
