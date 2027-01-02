@@ -1405,9 +1405,21 @@ describe('XMarkdown hooks', () => {
       // `| x` cannot be a delimiter row, so the table token is given up and the
       // text flows through from that character on.
       expect(at('| H1 | H2 |\n| x')).toBe('| H1 | H2 |\n| x');
-      // The trailing `| yy |` opens a new pending table, so it is still held
-      // back while the stream is open.
-      expect(outputs[outputs.length - 1]).toBe('| H1 | H2 |\n| xx ');
+      // The pipes inside that row do not start a table of their own.
+      expect(outputs[outputs.length - 1]).toBe(text);
+    });
+
+    it.each(['Options: red | green', 'P(A|B) = 1', '**Status** | Done', '- red | green', 'a || b'])(
+      'should keep the text after a pipe inside a line visible: %s',
+      (text) => {
+        const { outputs } = stream(text);
+        expect(outputs[outputs.length - 1]).toBe(text);
+      },
+    );
+
+    it.each(['- ', '> - '])('should hold back a table that starts after "%s"', (prefix) => {
+      const { outputs } = stream(`${prefix}| H1 | H2 |`);
+      expect(outputs[outputs.length - 1]).toBe(prefix);
     });
 
     it('should stay linear on a long table', () => {
