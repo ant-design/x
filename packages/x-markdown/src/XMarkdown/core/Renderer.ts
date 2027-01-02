@@ -31,8 +31,25 @@ const activeDomPurifyHooks = new Map<string, Array<(...args: any[]) => void>>();
 const purifyFnIds = new WeakMap<(...args: any[]) => unknown, number>();
 let nextPurifyFnId = 1;
 let domPurifyPolicyEpoch = 0;
+let hasGlobalDomPurifyFunctionConfig = false;
 let domPurifyHookTrackerInstalled = false;
 let patchedDOMPurify: typeof DOMPurify | null = null;
+
+function hasFunctionCallbackInConfig(value: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof value === 'function') return true;
+  if (!value || typeof value !== 'object' || value instanceof RegExp) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.some((item) => hasFunctionCallbackInConfig(item, seen));
+  }
+  for (const key of Object.keys(value)) {
+    if (hasFunctionCallbackInConfig((value as Record<string, unknown>)[key], seen)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function getPurifyFnId(fn: (...args: any[]) => unknown): number {
   let id = purifyFnIds.get(fn);
@@ -129,6 +146,9 @@ function installDomPurifyHookTracker() {
   if (origSetConfig) {
     DOMPurify.setConfig = ((cfg?: DOMPurifyConfig) => {
       domPurifyPolicyEpoch += 1;
+      if (hasFunctionCallbackInConfig(cfg)) {
+        hasGlobalDomPurifyFunctionConfig = true;
+      }
       if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
         patchedDOMPurify.setConfig(cfg);
       }
@@ -139,6 +159,7 @@ function installDomPurifyHookTracker() {
   if (origClearConfig) {
     DOMPurify.clearConfig = (() => {
       domPurifyPolicyEpoch += 1;
+      hasGlobalDomPurifyFunctionConfig = false;
       if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
         patchedDOMPurify.clearConfig();
       }
@@ -151,6 +172,14 @@ installDomPurifyHookTracker();
 
 export function hasActiveDomPurifyHooks(): boolean {
   return activeDomPurifyHooks.size > 0;
+}
+
+export function hasStatefulDomPurifyCallbacks(cfg?: DOMPurifyConfig): boolean {
+  return (
+    activeDomPurifyHooks.size > 0 ||
+    hasGlobalDomPurifyFunctionConfig ||
+    hasFunctionCallbackInConfig(cfg)
+  );
 }
 
 function createPatchedDOMPurify(): typeof DOMPurify {
@@ -271,12 +300,16 @@ class Renderer {
     return false;
   }
 
+  public hasStatefulPurifyCallbacks(): boolean {
+    return hasStatefulDomPurifyCallbacks(this.options.dompurifyConfig);
+  }
+
   public canCachePureNativeSlots(): boolean {
     return (
       !this.hasUserComponents() &&
       !this.options.streaming?.enableAnimation &&
       !this.options.dompurifyConfig?.WHOLE_DOCUMENT &&
-      !hasActiveDomPurifyHooks()
+      !this.hasStatefulPurifyCallbacks()
     );
   }
 

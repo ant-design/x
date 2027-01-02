@@ -184,13 +184,24 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
 
   const canSlotStream = engine.canUseSlotStreaming();
   const purifySig = renderer.getPurifySignature();
+  const flatNativeSessionRef = useRef(false);
 
-  // When pure native slot acceleration is active, render a flat ReactNode[] array
-  // directly inside the root container (avoiding `<Section>` wrappers) so native
-  // uncontrolled DOM state (`<details open>`, `<input value>`) never unmounts when
-  // block boundaries activate. When custom components or global hooks are present,
-  // use the baseline heading-only `sections` verbatim.
-  const sections = canSlotStream ? null : legacyHeadingSections;
+  const isPureNativeMode = !renderer.hasUserComponents() && !enableAnimation;
+  if (!output || !isPureNativeMode || (!hasNextChunk && !useIncrementalBlocks)) {
+    flatNativeSessionRef.current = false;
+  } else if (canSlotStream) {
+    flatNativeSessionRef.current = true;
+  }
+
+  // When pure native slot acceleration is active (or falls back mid-stream due to
+  // stateful DOMPurify hooks/callbacks), keep a flat ReactNode[] tree directly
+  // inside the root container (avoiding `<Section>` wrappers) so native
+  // uncontrolled DOM state (`<details open>`, `<input value>`) never unmounts.
+  const preferFlatNativeTree =
+    canSlotStream ||
+    flatNativeSessionRef.current ||
+    (isPureNativeMode && renderer.hasStatefulPurifyCallbacks());
+  const sections = preferFlatNativeTree ? null : legacyHeadingSections;
   const useSlotStreaming = !sections && (hasNextChunk || useIncrementalBlocks) && canSlotStream;
 
   const htmlString = useMemo(() => {

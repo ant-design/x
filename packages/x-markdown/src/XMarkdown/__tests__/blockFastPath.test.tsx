@@ -4,6 +4,7 @@ import { Element } from 'html-react-parser';
 import React, { useState } from 'react';
 import XMarkdown from '../../index';
 import Latex from '../../plugins/Latex';
+import { IncrementalBlockSplitter } from '../core/blockSplitter';
 import Parser from '../core/Parser';
 import Renderer from '../core/Renderer';
 import { useStreamingCore } from '../hooks';
@@ -1084,5 +1085,89 @@ describe('Block-level incremental & slot-cached streaming equivalence', () => {
       />,
     );
     expect(prevSiblingName).toBe('span');
+  });
+
+  it('keeps linear O(N) block splitting on thousands of paragraphs and preserves DOM identity + stateful DOMPurify callbacks across mid-stream transitions', () => {
+    // 1. Linear scalability on 4,000 normal paragraphs (no quadratic remainingFromToken rescan)
+    const parser = new Parser();
+    const splitter = new IncrementalBlockSplitter();
+    const largeDoc = 'paragraph with normal text\n\n'.repeat(4000);
+    const t0 = performance.now();
+    const splitRes = splitter.split(
+      largeDoc,
+      (src) => parser.lexBlocks(src),
+      (s) => parser.extractHtmlTokenRaws(s),
+      200,
+    );
+    const elapsed = performance.now() - t0;
+    expect(splitRes.length).toBeGreaterThan(400);
+    expect(elapsed).toBeLessThan(200);
+
+    // 2. Stateful DOMPurify callback (e.g. CUSTOM_ELEMENT_HANDLING.tagNameCheck) re-evaluates closure state
+    let allowCustomBox = true;
+    const statefulPurifyCfg = {
+      CUSTOM_ELEMENT_HANDLING: {
+        tagNameCheck: (tagName: string) => allowCustomBox && tagName.toLowerCase() === 'x-box',
+      },
+    };
+    const firstMd = '<x-box>secret</x-box>\n\n# Next\n';
+    const boxView = render(
+      <XMarkdown
+        content={firstMd}
+        dompurifyConfig={statefulPurifyCfg}
+        streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+      />,
+    );
+    expect(boxView.container.querySelector('x-box')?.textContent).toBe('secret');
+
+    allowCustomBox = false;
+    const secondMd = `${firstMd}end`;
+    boxView.rerender(
+      <XMarkdown
+        content={secondMd}
+        dompurifyConfig={statefulPurifyCfg}
+        streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+      />,
+    );
+    expect(boxView.container.querySelector('x-box')).toBeNull();
+    expect(boxView.container.innerHTML).toBe(
+      render(<LegacyOracle content={secondMd} dompurifyConfig={statefulPurifyCfg} />).container
+        .innerHTML,
+    );
+
+    // 3. Registering a DOMPurify hook mid-stream on a heading-incremental native session preserves <details open>
+    const detailsPrefix = `<details><summary>Toggle</summary><p>${'detail '.repeat(35)}</p></details>\n\n# Heading\nBody`;
+    const hookTransitionView = render(
+      <XMarkdown content={detailsPrefix} streaming={{ hasNextChunk: true, incremental: true }} />,
+    );
+    const detailsBefore = hookTransitionView.container.querySelector(
+      'details',
+    ) as HTMLDetailsElement;
+    expect(detailsBefore).not.toBeNull();
+    detailsBefore.open = true;
+
+    try {
+      DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+        if (node.tagName === 'H1') {
+          node.setAttribute('data-hooked', 'yes');
+        }
+      });
+      hookTransitionView.rerender(
+        <XMarkdown
+          content={`${detailsPrefix} updated`}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      );
+      const detailsAfter = hookTransitionView.container.querySelector(
+        'details',
+      ) as HTMLDetailsElement;
+      expect(detailsAfter).toBe(detailsBefore);
+      expect(detailsAfter.open).toBe(true);
+      expect(hookTransitionView.container.querySelector('h1')?.getAttribute('data-hooked')).toBe(
+        'yes',
+      );
+    } finally {
+      DOMPurify.removeAllHooks();
+    }
   });
 });

@@ -1,17 +1,133 @@
 import { htmlToDOM } from 'html-react-parser';
 import type { Token, Tokens } from 'marked';
 
-// Case A: line-start `[` (optionally inside blockquote/list markers) with no closing `]` yet.
-// Uses `\\[\s\S]` + trailing `\\?` so backslash-escaped newlines (`\\\n` or `\\\n\n`) stay held.
-const UNCLOSED_DEF_LABEL_START =
-  /^(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}\[(?:\\[\s\S]|[^[\]\\])*\\?$/m;
-// Case B: `[label]:` present, waiting for destination (including `<...\> b>` or `/a(b)`)
-// or closing multiline title quote/paren.
-const OPEN_DEF_COLON_START =
-  /^(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}\[(?:\\[\s\S]|[^[\]\\])+\]:[ \t]*(?:\n[ \t]*)?(?:<(?:\\.|[^>\n\\])*>|\S+)?(?:[ \t]+(?:\n[ \t]*)?["'(][\s\S]*)?$/m;
+// Line prefix before `[` for a top-level, blockquote, or list-item reference link definition.
+const LINE_OPEN_BRACKET_PREFIX = /^(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}\[$/;
+// Suffix after `[label]:` when a reference link definition is still open or awaiting title closure at EOF.
+const AFTER_DEF_COLON_TO_EOF =
+  /^[ \t]*(?:\n[ \t]*)?(?:<(?:\\.|[^>\n\\])*|(?:<(?:\\.|[^>\n\\])*>|[^<\s]\S+)(?:(?:[ \t]+(?:\n[ \t]*)?|[ \t]*\n[ \t]*)(?:"(?:\\[\s\S]|[^"\\])*|'[^'\n]*(?:\n[^'\n]+)*\n?|\([^()]*))?[ \t]*)?$/;
 // Unclosed standalone math block delimiter (`$$` or `\[`) that can span blank lines
 const OPEN_BLOCK_MATH_START = /^ {0,3}(?:\${1,2}(?:[ \t]*\n|[ \t]*$)|\\\[)/;
 const CLOSED_BRACKET_MATH = /^ {0,3}\\\[(?:\\[\s\S]|[^\\]){1,10000}?\\\]/;
+
+function isEscapedAt(str: string, idx: number): boolean {
+  let backslashes = 0;
+  for (let k = idx - 1; k >= 0 && str.charCodeAt(k) === 92; k--) {
+    backslashes += 1;
+  }
+  return (backslashes & 1) === 1;
+}
+
+function findTokenIndexAtOffset(normStarts: number[], offset: number): number {
+  let lo = 0;
+  let hi = normStarts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (normStarts[mid] <= offset) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return Math.max(0, hi);
+}
+
+/**
+ * Locates in O(|normTail|) time the earliest non-code block token start offset
+ * that begins an unclosed reference link definition extending to EOF.
+ */
+function findEarliestUnclosedDefNormOffset(
+  normTail: string,
+  tokens: Token[],
+  normStarts: number[],
+): number {
+  let earliest = Number.POSITIVE_INFINITY;
+  const len = normTail.length;
+  if (len === 0) return earliest;
+
+  // Case A: Only the last unescaped `[` (with no unescaped `]` after it) can leave a label open at EOF.
+  for (let j = len - 1; j >= 0; j--) {
+    const ch = normTail.charCodeAt(j);
+    if (ch === 93 /* ] */ && !isEscapedAt(normTail, j)) {
+      break;
+    }
+    if (ch === 91 /* [ */ && !isEscapedAt(normTail, j)) {
+      const lineStart = normTail.lastIndexOf('\n', j - 1) + 1;
+      const tokIdx = findTokenIndexAtOffset(normStarts, lineStart);
+      if (
+        tokens[tokIdx]?.type !== 'code' &&
+        LINE_OPEN_BRACKET_PREFIX.test(normTail.slice(lineStart, j + 1))
+      ) {
+        earliest = Math.min(earliest, normStarts[tokIdx]);
+      }
+      break;
+    }
+  }
+
+  // Case B: `[label]:` followed by pending destination or unclosed multiline title reaching EOF.
+  const lastColon = normTail.lastIndexOf(']:');
+  if (lastColon === -1) return earliest;
+
+  const candidateColons = new Set<number>([lastColon]);
+  const prevColon = lastColon > 0 ? normTail.lastIndexOf(']:', lastColon - 1) : -1;
+  if (prevColon !== -1) candidateColons.add(prevColon);
+
+  for (let j = len - 1; j >= 0; j--) {
+    if (normTail.charCodeAt(j) === 34 /* " */ && !isEscapedAt(normTail, j)) {
+      const c = j > 0 ? normTail.lastIndexOf(']:', j - 1) : -1;
+      if (c !== -1) candidateColons.add(c);
+      break;
+    }
+  }
+
+  const lastSingleQuote = normTail.lastIndexOf("'");
+  if (lastSingleQuote > 0) {
+    const c = normTail.lastIndexOf(']:', lastSingleQuote - 1);
+    if (c !== -1) candidateColons.add(c);
+  }
+
+  for (let j = len - 1; j >= 0; j--) {
+    const ch = normTail.charCodeAt(j);
+    if (ch === 41 /* ) */) break;
+    if (ch === 40 /* ( */) {
+      const c = j > 0 ? normTail.lastIndexOf(']:', j - 1) : -1;
+      if (c !== -1) candidateColons.add(c);
+      break;
+    }
+  }
+
+  const lastLt = normTail.lastIndexOf('<');
+  if (lastLt > 0 && normTail.indexOf('\n', lastLt) === -1) {
+    const c = normTail.lastIndexOf(']:', lastLt - 1);
+    if (c !== -1) candidateColons.add(c);
+  }
+
+  for (const colonIdx of candidateColons) {
+    for (let k = colonIdx - 1; k >= 0; k--) {
+      const ch = normTail.charCodeAt(k);
+      if (ch === 93 /* ] */ && !isEscapedAt(normTail, k)) {
+        break;
+      }
+      if (ch === 91 /* [ */ && !isEscapedAt(normTail, k)) {
+        const lineStart = normTail.lastIndexOf('\n', k - 1) + 1;
+        const tokIdx = findTokenIndexAtOffset(normStarts, lineStart);
+        if (
+          tokens[tokIdx]?.type !== 'code' &&
+          /\S/.test(normTail.slice(k + 1, colonIdx)) &&
+          LINE_OPEN_BRACKET_PREFIX.test(normTail.slice(lineStart, k + 1))
+        ) {
+          const afterColon = normTail.slice(colonIdx + 2).replace(/\n(?: {0,3}> ?)+/g, '\n');
+          if (AFTER_DEF_COLON_TO_EOF.test(afterColon)) {
+            earliest = Math.min(earliest, normStarts[tokIdx]);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  return earliest;
+}
 
 const MAX_MATH_HOLD_CHARS = 10050;
 const PROBE_TAG = 'xmd-balance-probe-9f3a';
@@ -212,6 +328,11 @@ export class IncrementalBlockSplitter {
     }
 
     const toRawOffset = (normPos: number) => (normToRaw ? normToRaw[normPos] : normPos);
+    const earliestDefHoldNormOffset = findEarliestUnclosedDefNormOffset(
+      normTail,
+      tokens,
+      normStarts,
+    );
     const sectionHtmlParts: string[] = [];
     let hasUnclosedTailTag = false;
     let pendingMultilineHold = false;
@@ -223,21 +344,25 @@ export class IncrementalBlockSplitter {
         hasUnclosedTailTag = true;
       }
 
-      if (!pendingMultilineHold && tok.type !== 'space' && tok.type !== 'code') {
+      if (!pendingMultilineHold && normStarts[i] >= earliestDefHoldNormOffset) {
+        pendingMultilineHold = true;
+      }
+
+      if (
+        !pendingMultilineHold &&
+        this.enableMathBlocks &&
+        tok.type !== 'space' &&
+        tok.type !== 'code' &&
+        tok.type !== 'blockKatex'
+      ) {
         const remainingNormChars = normTail.length - normStarts[i];
-        const remainingFromToken = normTail.slice(normStarts[i]);
         if (
-          UNCLOSED_DEF_LABEL_START.test(tok.raw) ||
-          UNCLOSED_DEF_LABEL_START.test(remainingFromToken) ||
-          OPEN_DEF_COLON_START.test(remainingFromToken)
-        ) {
-          pendingMultilineHold = true;
-        } else if (
-          this.enableMathBlocks &&
-          tok.type !== 'blockKatex' &&
           remainingNormChars < MAX_MATH_HOLD_CHARS &&
           OPEN_BLOCK_MATH_START.test(tok.raw) &&
-          !(tok.raw.trimStart().startsWith('\\[') && CLOSED_BRACKET_MATH.test(remainingFromToken))
+          !(
+            tok.raw.trimStart().startsWith('\\[') &&
+            CLOSED_BRACKET_MATH.test(normTail.slice(normStarts[i]))
+          )
         ) {
           pendingMultilineHold = true;
         }
