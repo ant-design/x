@@ -244,48 +244,11 @@ describe('Bubble.List', () => {
   });
 
   describe('滚动功能', () => {
-    let mockScrollTo: jest.Mock;
-    let mockScrollIntoView: jest.Mock;
-
-    beforeEach(() => {
-      // Mock scrollTo and scrollIntoView
-      mockScrollTo = jest.fn();
-      mockScrollIntoView = jest.fn();
-      Element.prototype.scrollTo = mockScrollTo;
-      Element.prototype.scrollIntoView = mockScrollIntoView;
-
-      // Mock scroll properties
-      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
-        configurable: true,
-        value: 1000,
-      });
-      Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
-        configurable: true,
-        value: 0,
-      });
-      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-        configurable: true,
-        value: 500,
-      });
-      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-        configurable: true,
-        value: 100,
-      });
-    });
-
-    afterEach(() => {
-      mockScrollTo.mockClear();
-      mockScrollIntoView.mockClear();
-    });
-
     it('should support disabling auto scroll', async () => {
       const { container, rerender } = render(<BubbleList items={mockItems} autoScroll />);
       const scrollBoxElement = container.querySelector(
         '.ant-bubble-list-scroll-box',
       ) as HTMLDivElement;
-      scrollBoxElement.scrollTo = mockScrollTo;
-      // 清除初始渲染时的调用
-      mockScrollTo.mockClear();
 
       expect(scrollBoxElement).toHaveClass('ant-bubble-list-autoscroll');
 
@@ -309,32 +272,28 @@ describe('Bubble.List', () => {
   });
 
   describe('ref 功能', () => {
-    let mockScrollTo: jest.Mock;
-    let mockScrollIntoView: jest.Mock;
+    const mockScroll = (container: HTMLElement) => {
+      const scrollBox = container.querySelector<HTMLElement>('.ant-bubble-list-scroll-box')!;
+      const mockScrollTo = jest.fn();
+      const mockScrollIntoView = jest.fn();
 
-    beforeEach(() => {
-      mockScrollTo = jest.fn();
-      mockScrollIntoView = jest.fn();
-      Element.prototype.scrollTo = mockScrollTo;
-      Element.prototype.scrollIntoView = mockScrollIntoView;
-    });
-
-    afterEach(() => {
-      mockScrollTo.mockClear();
-      mockScrollIntoView.mockClear();
-    });
+      Object.defineProperties(scrollBox, {
+        scrollHeight: { value: 1000 },
+        clientHeight: { value: 500 },
+      });
+      scrollBox.scrollTo = mockScrollTo;
+      container.querySelectorAll<HTMLElement>('.ant-bubble').forEach((bubble) => {
+        bubble.scrollIntoView = mockScrollIntoView;
+      });
+      return { mockScrollTo, mockScrollIntoView };
+    };
 
     it('should support scrolling to specified position via ref.scrollTo', () => {
       const ref = React.createRef<BubbleListRef>();
       const { container, rerender } = render(
         <BubbleList items={mockItems} ref={ref} autoScroll={false} />,
       );
-      const scrollBoxElement = container.querySelector(
-        '.ant-bubble-list-scroll-box',
-      ) as HTMLDivElement;
-
-      // 确保 scrollBoxElement 有 scrollTo 方法
-      scrollBoxElement.scrollTo = mockScrollTo;
+      const { mockScrollTo } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ top: 100, behavior: 'smooth' });
@@ -361,12 +320,7 @@ describe('Bubble.List', () => {
     it('should support quick scrolling to top or bottom via ref.scrollTo', () => {
       const ref = React.createRef<BubbleListRef>();
       const { container, rerender } = render(<BubbleList items={mockItems} ref={ref} />);
-      const scrollBoxElement = container.querySelector(
-        '.ant-bubble-list-scroll-box',
-      ) as HTMLDivElement;
-
-      // 确保 scrollBoxElement 有 scrollTo 方法
-      scrollBoxElement.scrollTo = mockScrollTo;
+      const { mockScrollTo } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ top: 'bottom' });
@@ -394,12 +348,7 @@ describe('Bubble.List', () => {
     it('should support scrolling to element with specified key via ref.scrollTo', () => {
       const ref = React.createRef<BubbleListRef>();
       const { container } = render(<BubbleList items={mockItems} ref={ref} />);
-
-      // 模拟 bubble 元素的 scrollIntoView 方法
-      const bubbles = container.querySelectorAll('.ant-bubble');
-      bubbles.forEach((bubble) => {
-        (bubble as any).scrollIntoView = mockScrollIntoView;
-      });
+      const { mockScrollIntoView } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ key: 'item2', behavior: 'smooth', block: 'center' });
@@ -414,12 +363,7 @@ describe('Bubble.List', () => {
     it('should support scrolling to element with specified key via ref.scrollTo when auto scroll is disabled', () => {
       const ref = React.createRef<BubbleListRef>();
       const { container } = render(<BubbleList items={mockItems} ref={ref} autoScroll={false} />);
-
-      // 模拟 bubble 元素的 scrollIntoView 方法
-      const bubbles = container.querySelectorAll('.ant-bubble');
-      bubbles.forEach((bubble) => {
-        (bubble as any).scrollIntoView = mockScrollIntoView;
-      });
+      const { mockScrollIntoView } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ key: 'item2', behavior: 'smooth', block: 'center' });
@@ -433,7 +377,8 @@ describe('Bubble.List', () => {
 
     it('should handle non-existent key', () => {
       const ref = React.createRef<BubbleListRef>();
-      render(<BubbleList items={mockItems} ref={ref} />);
+      const { container } = render(<BubbleList items={mockItems} ref={ref} />);
+      const { mockScrollIntoView } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ key: 'nonexistent', behavior: 'smooth' });
@@ -445,7 +390,8 @@ describe('Bubble.List', () => {
 
     it('should handle case with neither top nor key', () => {
       const ref = React.createRef<BubbleListRef>();
-      render(<BubbleList items={mockItems} ref={ref} />);
+      const { container } = render(<BubbleList items={mockItems} ref={ref} />);
+      const { mockScrollTo, mockScrollIntoView } = mockScroll(container);
 
       act(() => {
         ref.current!.scrollTo({ behavior: 'smooth' });
