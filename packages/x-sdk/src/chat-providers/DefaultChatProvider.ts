@@ -27,7 +27,7 @@ export default class DefaultChatProvider<
   transformMessage(info: TransformMessage<ChatMessage, Output>): ChatMessage {
     const { chunk, chunks, originMessage } = info;
 
-    if (chunk) {
+    if (chunk != null && chunk !== '') {
       return chunk as unknown as ChatMessage;
     }
 

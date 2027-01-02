@@ -431,12 +431,13 @@ export class XRequestClass<
         break;
       }
 
-      if (result.value) {
+      if (!result.done) {
         chunks.push(result.value);
         callbacks?.onUpdate?.(result.value, response.headers);
-        if (typeof result?.value?.id !== 'undefined') {
+        const id = (result.value as SSEOutput)?.id;
+        if (typeof id !== 'undefined') {
           // cache Last-Event-ID for retry request
-          this.lastEventId = result.value.id;
+          this.lastEventId = id;
         }
       }
     } while (!result.done);

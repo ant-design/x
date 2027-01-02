@@ -218,7 +218,7 @@ function XStream<Output = SSEOutput>(options: XStreamOptions<Output>) {
           break;
         }
 
-        if (!value) continue;
+        if (value == null || value === '') continue;
 
         // Transformed data through all transform pipes
         yield value;
