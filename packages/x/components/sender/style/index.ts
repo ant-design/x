@@ -84,6 +84,7 @@ const genSenderStyle: GenerateStyle<SenderToken> = (token) => {
   const { antCls, componentCls, paddingSM, paddingXS, paddingXXS, lineWidth, calc } = token;
   return {
     [componentCls]: {
+      background: token.colorBgContainer,
       [`&${componentCls}-main`]: {
         position: 'relative',
         width: '100%',
