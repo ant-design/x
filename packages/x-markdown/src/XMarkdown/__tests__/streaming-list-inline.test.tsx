@@ -85,3 +85,76 @@ describe('#1988 inline construct right after a list marker', () => {
       expectOutput('[text](htt', `<incomplete-link data-raw="${raw('[text](htt')}" />`));
   });
 });
+
+describe('brackets that are not a link must not hide the text after them', () => {
+  it.each([
+    'See [1] for details',
+    'arr[0] = 5; arr[1] = 6',
+    '- [1] First source',
+    '- [Note] text',
+    'wow![1] more',
+  ])('%s', (input) => expectOutput(input, input));
+
+  it.each(['[1]', '[[PDF] Title', '[a [b', '[a\\]b', '[[1]](htt', '[1][2](htt'])(
+    '%s may still be a link',
+    (link) => expectOutput(link, `<incomplete-link data-raw="${raw(link)}" />`),
+  );
+
+  it.each(['[a `x]y', '[a `x]y` b', '[a `x]y` b](htt', '- [a `x]y` b](htt'])(
+    '%s has a bracket inside code',
+    (input) => {
+      const link = input.replace('- ', '');
+      const list = input === link ? '' : '- ';
+      expectOutput(input, `${list}<incomplete-link data-raw="${raw(link)}" />`);
+    },
+  );
+
+  it.each(['[a `x]y` b](https://x.y)', '![a `x]y` b](https://x.y/z.png)', '[a ` b](https://x.y)'])(
+    '%s is shown once complete',
+    (input) => expectOutput(input, input),
+  );
+
+  it.each(['[[[a] b] ', '[[[a] b] c](htt', '- [[[a] b] c](htt'])(
+    '%s has brackets nested more than once',
+    (input) => {
+      const link = input.replace('- ', '');
+      const list = input === link ? '' : '- ';
+      expectOutput(input, `${list}<incomplete-link data-raw="${raw(link)}" />`);
+    },
+  );
+
+  it('keeps an image whose text has nested brackets pending', () =>
+    expectOutput('![[[a] b] c](htt', `<incomplete-image data-raw="${raw('![[[a] b] c](htt')}" />`));
+
+  it.each([
+    ['[1]**重点**后', '[1]**重点**后'],
+    ['[1]**bo', '[1]'],
+    ['[1]`code', `[1]<incomplete-inline-code data-raw="${raw('`code')}" />`],
+    ['[1]<div class="a', '[1]'],
+    ['- [1]**bo', '- [1]'],
+    ['![1]**bo', '![1]'],
+    ['[1]!`code` more', '[1]!`code` more'],
+    ['- [1]!**bo', '- [1]!'],
+    ['x!<div class="a', 'x!'],
+    ['x!| the rest', 'x!| the rest'],
+    ['x!![c](htt', `x!<incomplete-image data-raw="${raw('![c](htt')}" />`],
+    ['[1]![c](htt', `[1]<incomplete-image data-raw="${raw('![c](htt')}" />`],
+  ])('%s keeps the marker after the bracket for its own token', (input, output) =>
+    expectOutput(input, output),
+  );
+
+  it.each(['[', '![', '- ['])('%s holds back a text of up to 1000 characters', (start) => {
+    const link = `${start}${'a'.repeat(1000)}](htt`;
+    const tag = start === '![' ? 'image' : 'link';
+    const list = start === '- [' ? '- ' : '';
+    expectOutput(link, `${list}<incomplete-${tag} data-raw="${raw(link.slice(list.length))}" />`);
+  });
+
+  it.each(['[a `code\n\nNext paragraph', '![a `x\n\ny'])(
+    '%j is not held back after a line break',
+    (input) => expectOutput(input, input),
+  );
+
+  it('releases the text once an inner link is complete', () =>
+    expectOutput('[see [docs](https://x.y) and', '[see [docs](https://x.y) and'));
+});

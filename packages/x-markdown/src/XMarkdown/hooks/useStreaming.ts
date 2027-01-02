@@ -125,14 +125,54 @@ const HEADING_LINE = /^#{1,6}(?:[ \t]|$)/;
 // Validates whether a token is still incomplete in the streaming context.
 // Returns true if the token is syntactically incomplete; false if it is complete or invalid.
 const STREAM_INCOMPLETE_REGEX = {
-  image: [/^!\[[^\]\r\n]{0,1000}$/, /^!\[[^\r\n]{0,1000}\]\(*[^)\r\n]{0,1000}$/],
-  link: [/^\[[^\]\r\n]{0,1000}$/, /^\[[^\r\n]{0,1000}\]\(*[^)\r\n]{0,1000}$/],
+  // The text is closed and only "(" or "[" may follow. Open text: see isLinkTextOpen.
+  image: [/^!\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/],
+  link: [/^\[[^\r\n]{0,1000}\](?:\([^)\r\n]{0,1000}|\[[^\]\r\n]{0,1000})?$/],
   html: [/^<\/$/, /^<\/?[a-zA-Z][a-zA-Z0-9-]{0,100}[^>\r\n]{0,1000}$/],
   commonEmphasis: [/^(\*{1,3}|_{1,3})(?!\s)(?!.*\1$)[^\r\n]{0,1000}$/],
   // regex2 matches cases like "- **" (list item with emphasis start).
   list: [/^[-+*]\s{0,3}$/, /^[-+*]\s{1,3}(\*{1,3}|_{1,3})(?!\s)(?!.*\1$)[^\r\n]{0,1000}$/],
   'inline-code': [/^`[^`\r\n]{0,300}$/],
 } as const;
+
+const MAX_LINK_TEXT_LENGTH = 1000;
+const CODE_THEN_LINK_END = /^`[^`\r\n]{0,300}\]\([^)\r\n]{0,1000}\)/;
+
+/**
+ * Whether the link text that starts with the "[" at `start` is still open.
+ * Closed brackets and inline code in it are fine ("[a [b] `c]` d"), but "[1] text"
+ * is not a link, and neither is text around a complete link ("[a [b](").
+ */
+const isLinkTextOpen = (markdown: string, start: number): boolean => {
+  // The opening "[" is not part of the text.
+  if (markdown.length - start - 1 > MAX_LINK_TEXT_LENGTH || /[\r\n]/.test(markdown)) return false;
+
+  let depth = 0;
+  for (let i = start; i < markdown.length; i += 1) {
+    const char = markdown[i];
+    if (char === '\\') {
+      if (/[[\]`\\]/.test(markdown[i + 1] ?? '')) i += 1;
+    } else if (char === '`') {
+      const end = markdown.indexOf('`', i + 1);
+      // Open inline code, unless the backtick is literal and the link is already complete.
+      if (end === -1) return !CODE_THEN_LINK_END.test(markdown.slice(i));
+      i = end;
+    } else if (char === '[') {
+      depth += 1;
+    } else if (char === ']') {
+      depth -= 1;
+      if (depth === 0 || markdown[i + 1] === '(') return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Commit prefix for brackets or a "!" that turned out not to be a link or an image:
+ * a marker right after them still starts its own token ("[1]**bold**", "!`code`").
+ */
+const getPrefixBeforeMarker = (pending: string): string | null =>
+  /(?:^!|\])[!<*_`]$/.test(pending) ? pending.slice(0, -1) : null;
 
 /** Header + delimiter row shape check. Cost is bounded by those two rows, not by pending. */
 const isTableShapeValid = (header: string, separator: string) => {
@@ -200,13 +240,16 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
     tokenType: StreamCacheTokenType.Link,
     isStartOfToken: (markdown: string) => markdown.startsWith('['),
     isStreamingValid: (markdown: string) =>
-      STREAM_INCOMPLETE_REGEX.link.some((re) => re.test(markdown)),
+      isLinkTextOpen(markdown, 0) || STREAM_INCOMPLETE_REGEX.link.some((re) => re.test(markdown)),
+    getCommitPrefix: getPrefixBeforeMarker,
   },
   [StreamCacheTokenType.Image]: {
     tokenType: StreamCacheTokenType.Image,
     isStartOfToken: (markdown: string) => markdown.startsWith('!'),
     isStreamingValid: (markdown: string) =>
+      (markdown[1] === '[' && isLinkTextOpen(markdown, 1)) ||
       STREAM_INCOMPLETE_REGEX.image.some((re) => re.test(markdown)),
+    getCommitPrefix: getPrefixBeforeMarker,
   },
   [StreamCacheTokenType.Html]: {
     tokenType: StreamCacheTokenType.Html,
@@ -241,7 +284,10 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
         // during streaming would settle "[x]" before its "(" arrives.
         if (/^\[[ xX]\]\s/.test(rest)) return false; // settled task marker -> commit as text
         if (/\]\(/.test(rest)) return false; // link confirmed ("](" present) -> hand over
-        return true; // still ambiguous ("[", "[x]", "[label") -> keep pending
+        // still ambiguous ("[", "[x]", "[label") -> keep pending, "[label] text" -> commit
+        return (
+          isLinkTextOpen(rest, 0) || STREAM_INCOMPLETE_REGEX.link.some((re) => re.test(rest))
+        );
       }
       return false;
     },
@@ -258,7 +304,7 @@ const tokenRecognizerMap: Partial<Record<StreamCacheTokenType, Recognizer>> = {
       if (rest.startsWith('[') && /\]\(/.test(rest) && !/^\[[ xX]\]\s/.test(rest)) {
         return listPrefix;
       }
-      return null;
+      return rest.startsWith('[') ? getPrefixBeforeMarker(pending) : null;
     },
   },
   [StreamCacheTokenType.Table]: {
