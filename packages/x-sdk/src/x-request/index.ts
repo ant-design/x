@@ -226,6 +226,7 @@ export class XRequestClass<
   public abort() {
     clearTimeout(this.timeoutHandler);
     clearTimeout(this.streamTimeoutHandler);
+    this.resetRetry();
     this.abortController.abort();
   }
 
@@ -334,8 +335,8 @@ export class XRequestClass<
             : new Error('Unknown error!');
         // get retry interval from return of onError or options
         const returnOfOnError = callbacks?.onError?.(err);
-        // ignore abort error
-        if (err.name !== 'AbortError') {
+        // onError can abort this request before the retry timer is scheduled.
+        if (err.name !== 'AbortError' && !signal.aborted) {
           const retryInterval =
             typeof returnOfOnError === 'number' ? returnOfOnError : this.options.retryInterval;
           if (retryInterval && retryInterval > 0) {
