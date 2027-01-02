@@ -168,7 +168,7 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
     const newValue = getEditorValue();
     if (skillDomRef.current) {
       if (!newValue?.value && newValue.slotConfig.length === 0 && placeholder) {
-        skillDomRef.current.setAttribute('contenteditable', 'true');
+        skillDomRef.current.setAttribute('contenteditable', String(!disabled));
         skillDomRef.current.classList.add(`${prefixCls}-skill-empty`);
       } else {
         skillDomRef.current.setAttribute('contenteditable', 'false');
@@ -202,12 +202,14 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
     const renderContent = () => {
       switch (config.type) {
         case 'content':
+          slotSpan.setAttribute('contenteditable', String(!disabled));
           slotSpan.innerHTML = value || '';
           slotSpan.setAttribute('data-placeholder', config.props?.placeholder || '');
           return null;
         case 'input':
           return (
             <Input
+              disabled={disabled}
               readOnly={readOnly}
               className={`${prefixCls}-slot-input`}
               placeholder={config.props?.placeholder || ''}
@@ -215,9 +217,10 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
               size="small"
               variant="borderless"
               value={value || ''}
-              tabIndex={0}
+              tabIndex={disabled ? -1 : 0}
               onKeyDown={onInternalKeyDown}
               onChange={(e) => {
+                if (disabled) return;
                 updateSlot(config.key as string, e.target.value, e as unknown as EventType);
               }}
               spellCheck={false}
@@ -226,7 +229,7 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
         case 'select':
           return (
             <Dropdown
-              disabled={readOnly}
+              disabled={disabled || readOnly}
               menu={{
                 items: config.props?.options?.map((opt: any) => ({
                   label: opt,
@@ -235,6 +238,7 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
                 defaultSelectedKeys: config.props?.defaultValue ? [config.props.defaultValue] : [],
                 selectable: true,
                 onSelect: ({ key, domEvent }) => {
+                  if (disabled) return;
                   updateSlot(config.key as string, key, domEvent as unknown as EventType);
                 },
               }}
@@ -579,6 +583,7 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
   };
 
   const onInternalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
     // 检查是否应该跳过处理
     if (shouldSkipKeyHandling(e)) {
       return;
@@ -878,6 +883,35 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
   // ============================ Effects =============================
 
   useEffect(() => {
+    if (disabled) {
+      isCompositionRef.current = false;
+      keyLockRef.current = false;
+    }
+
+    // Existing portals keep their original props. Refresh only the built-in controls
+    // and update editable spans in place so user-entered content is preserved.
+    setSlotPlaceholders((prev) => {
+      const next = new Map(prev);
+      for (const [key, config] of slotConfigMap) {
+        const slotDom = getSlotDom(key);
+        if (slotDom && (config.type === 'input' || config.type === 'select')) {
+          next.set(key, renderSlot(config, slotDom));
+        }
+      }
+      return next;
+    });
+    for (const [key, config] of slotConfigMap) {
+      if (config.type === 'content') {
+        getSlotDom(key)?.setAttribute('contenteditable', String(!disabled));
+      }
+    }
+    if (skillDomRef.current) {
+      const empty = skillDomRef.current.classList.contains(`${prefixCls}-skill-empty`);
+      skillDomRef.current.setAttribute('contenteditable', String(!disabled && empty));
+    }
+  }, [disabled]);
+
+  useEffect(() => {
     initRenderSlot();
     if (!skill) {
       triggerValueChange();
@@ -932,6 +966,18 @@ const SlotTextArea = React.forwardRef<SlotTextAreaRef>((_, ref) => {
         onSelect={onInternalSelect}
         onInput={onInternalInput}
         {...(restProps as React.HTMLAttributes<HTMLDivElement>)}
+        {...(disabled && {
+          'aria-disabled': true,
+          contentEditable: false,
+          tabIndex: -1,
+          onCut: undefined,
+          onKeyDown: undefined,
+          onKeyUp: undefined,
+          onPaste: undefined,
+          onCompositionStart: undefined,
+          onCompositionEnd: undefined,
+          onInput: undefined,
+        })}
       />
       <div
         style={{
