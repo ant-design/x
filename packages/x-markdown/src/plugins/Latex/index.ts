@@ -8,10 +8,12 @@ const inlineRuleNonStandard = /^(?:\\\(([\s\S]{1,10000}?)\\\)|\\\[((?:\\.|[^\\])
 const blockRule =
   /^(\${1,2})\n([\s\S]{1,10000}?)\n\1(?:\s*(?:\n|$))|^\\\[((?:\\.|[^\\]){1,10000}?)\\\]/;
 
-const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
-const LATEX_STATEFUL_MACROS_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
-const STATEFUL_MACRO_CMD =
-  /\\(?:gdef|xdef|global|def|let|newcommand|renewcommand|providecommand)\b/;
+export const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
+export const LATEX_STATEFUL_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
+export const LATEX_ORIG_RENDERER = Symbol.for('x-markdown.latex.orig-renderer');
+export const LATEX_ORIG_TOKENIZER = Symbol.for('x-markdown.latex.orig-tokenizer');
+export const LATEX_ORIG_START = Symbol.for('x-markdown.latex.orig-start');
+
 const MAX_KATEX_CACHE_SIZE = 512;
 
 type LatexOption = {
@@ -42,33 +44,19 @@ function isValidInlineDollarMatch(match: RegExpMatchArray, src: string) {
   return !/^\s|\s$/.test(text) && !/^\d/.test(src.slice(match[0].length));
 }
 
-function createRenderer(options: KatexOptions, newlineAfter: boolean, hasSharedMacros: boolean) {
+function createRenderer(options: KatexOptions, newlineAfter: boolean, enableCache: boolean) {
+  if (!enableCache) {
+    return (token: Token) =>
+      katex.renderToString(token.text, {
+        ...options,
+        displayMode: token.displayMode,
+      }) + (newlineAfter ? '\n' : '');
+  }
+
   const cache = new Map<string, string>();
 
   return (token: Token) => {
-    let macroSig = '';
-    if (hasSharedMacros && options.macros) {
-      if (STATEFUL_MACRO_CMD.test(token.text)) {
-        return (
-          katex.renderToString(token.text, {
-            ...options,
-            displayMode: token.displayMode,
-          }) + (newlineAfter ? '\n' : '')
-        );
-      }
-      try {
-        macroSig = `\0${JSON.stringify(options.macros)}`;
-      } catch {
-        return (
-          katex.renderToString(token.text, {
-            ...options,
-            displayMode: token.displayMode,
-          }) + (newlineAfter ? '\n' : '')
-        );
-      }
-    }
-
-    const cacheKey = `${token.displayMode ? '1' : '0'}\0${token.text}${macroSig}`;
+    const cacheKey = `${token.displayMode ? '1' : '0'}\0${token.text}`;
     const cached = cache.get(cacheKey);
     if (cached !== undefined) {
       cache.delete(cacheKey);
@@ -82,15 +70,13 @@ function createRenderer(options: KatexOptions, newlineAfter: boolean, hasSharedM
         displayMode: token.displayMode,
       }) + (newlineAfter ? '\n' : '');
 
-    if (!hasSharedMacros || !STATEFUL_MACRO_CMD.test(token.text)) {
-      if (cache.size >= MAX_KATEX_CACHE_SIZE) {
-        const oldestKey = cache.keys().next().value;
-        if (oldestKey !== undefined) {
-          cache.delete(oldestKey);
-        }
+    if (cache.size >= MAX_KATEX_CACHE_SIZE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
       }
-      cache.set(cacheKey, rendered);
     }
+    cache.set(cacheKey, rendered);
     return rendered;
   };
 }
@@ -175,18 +161,44 @@ const Latex = (options?: LatexOption): TokenizerAndRendererExtension[] => {
   };
 
   const hasSharedMacros = Boolean(customKatexOptions?.macros);
-  const inlineRenderer = createRenderer(katexOptions, true, hasSharedMacros);
-  const blockRenderer = createRenderer(katexOptions, true, hasSharedMacros);
+  const hasCallbackOption = Boolean(
+    customKatexOptions && Object.values(customKatexOptions).some((v) => typeof v === 'function'),
+  );
+  const isStateful = hasSharedMacros || hasCallbackOption;
+
+  const inlineRenderer = createRenderer(katexOptions, true, !isStateful);
+  const blockRenderer = createRenderer(katexOptions, true, !isStateful);
   const inlineExt = inlineKatex(inlineRenderer, replaceAlignStart);
   const blockExt = blockKatex(blockRenderer, replaceAlignStart);
+
   Object.defineProperty(inlineExt, LATEX_EXTENSION_BRAND, { value: true, enumerable: true });
   Object.defineProperty(blockExt, LATEX_EXTENSION_BRAND, { value: true, enumerable: true });
-  if (hasSharedMacros) {
-    Object.defineProperty(inlineExt, LATEX_STATEFUL_MACROS_BRAND, {
+  Object.defineProperty(inlineExt, LATEX_ORIG_RENDERER, {
+    value: inlineExt.renderer,
+    enumerable: true,
+  });
+  Object.defineProperty(inlineExt, LATEX_ORIG_TOKENIZER, {
+    value: inlineExt.tokenizer,
+    enumerable: true,
+  });
+  Object.defineProperty(inlineExt, LATEX_ORIG_START, {
+    value: inlineExt.start,
+    enumerable: true,
+  });
+  Object.defineProperty(blockExt, LATEX_ORIG_RENDERER, {
+    value: blockExt.renderer,
+    enumerable: true,
+  });
+  Object.defineProperty(blockExt, LATEX_ORIG_TOKENIZER, {
+    value: blockExt.tokenizer,
+    enumerable: true,
+  });
+  if (isStateful) {
+    Object.defineProperty(inlineExt, LATEX_STATEFUL_BRAND, {
       value: true,
       enumerable: true,
     });
-    Object.defineProperty(blockExt, LATEX_STATEFUL_MACROS_BRAND, {
+    Object.defineProperty(blockExt, LATEX_STATEFUL_BRAND, {
       value: true,
       enumerable: true,
     });

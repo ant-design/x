@@ -4,6 +4,7 @@ import { FastBlockEngine, Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
 import { useHighlightFade, useHighlightFadeSupported } from './hooks/useHighlightFade';
+import { DEFAULT_MIN_SECTION_CHARS } from './hooks/useStreaming';
 import { XMarkdownProps } from './interface';
 import Section from './Section';
 import { resolveStreaming } from './utils/streaming';
@@ -56,11 +57,11 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   // always a prefix of the previous value.
   const rawContent = content || children || '';
   const pacedContent = useTypewriter(rawContent, streaming?.typewriter, !!streaming?.hasNextChunk);
-  const { output } = useStreamingCore(pacedContent, { streaming, components });
+  const { output, sections: legacyHeadingSections } = useStreamingCore(pacedContent, {
+    streaming,
+    components,
+  });
 
-  // Track active incremental streaming sessions so `keepSectionsOnEnd` (default
-  // true) preserves mounted block subtrees across the `hasNextChunk: true -> false`
-  // transition even when the document had no ATX headings.
   const incrementalSessionRef = useRef<{ active: boolean; lastInput: string }>({
     active: false,
     lastInput: '',
@@ -71,7 +72,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   const minSectionChars =
     typeof incrementalOpt === 'object' && typeof incrementalOpt.minSectionChars === 'number'
       ? incrementalOpt.minSectionChars
-      : 0;
+      : DEFAULT_MIN_SECTION_CHARS;
   const hasNextChunk = !!streaming?.hasNextChunk;
 
   let useIncrementalBlocks = false;
@@ -91,7 +92,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     } else {
       incrementalSessionRef.current = { active: false, lastInput: '' };
     }
-  } else if (!rawContent) {
+  } else {
     incrementalSessionRef.current = { active: false, lastInput: '' };
   }
 
@@ -158,7 +159,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     rootRef,
     !!output,
     highlightFade,
-    !!streaming?.hasNextChunk,
+    hasNextChunk,
     animationConfig?.fadeDuration ?? 200,
   );
   const renderer = useMemo(
@@ -181,40 +182,73 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
 
   const engine = useMemo(() => new FastBlockEngine(parser, renderer), [parser, renderer]);
 
-  const blocks = useMemo(() => {
-    if (!output || !useIncrementalBlocks) {
-      return null;
-    }
-    const split = engine.splitBlocks(output, minSectionChars);
-    return split.length > 0 ? split : null;
-  }, [output, useIncrementalBlocks, engine, minSectionChars]);
+  const canSlotStream = engine.canUseSlotStreaming();
+  const purifySig = renderer.getPurifySignature();
 
-  const renderedContent = useMemo(() => {
-    if (!output || blocks) {
+  // When pure native slot acceleration is active, render a flat ReactNode[] array
+  // directly inside the root container (avoiding `<Section>` wrappers) so native
+  // uncontrolled DOM state (`<details open>`, `<input value>`) never unmounts when
+  // block boundaries activate. When custom components or global hooks are present,
+  // use the baseline heading-only `sections` verbatim.
+  const sections = canSlotStream ? null : legacyHeadingSections;
+  const useSlotStreaming = !sections && (hasNextChunk || useIncrementalBlocks) && canSlotStream;
+
+  const htmlString = useMemo(() => {
+    if (!output || sections || useSlotStreaming) {
+      return '';
+    }
+    return parser.parse(output, { injectTail: !!shouldShowTail });
+  }, [output, sections, useSlotStreaming, parser, shouldShowTail]);
+
+  const staticRenderedContent = useMemo(
+    () => (htmlString ? renderer.render(htmlString) : null),
+    [htmlString, renderer, purifySig],
+  );
+
+  const slotRenderedContent = useMemo(() => {
+    if (!output || sections || !useSlotStreaming) {
       return null;
     }
-    return engine.renderDocument(output, {
-      injectTail: !!shouldShowTail,
-      freezeCustomComponents: !streaming,
-    });
-  }, [output, blocks, engine, shouldShowTail, streaming]);
+    const lastLegacyHeadingSection =
+      legacyHeadingSections && legacyHeadingSections.length > 0
+        ? legacyHeadingSections[legacyHeadingSections.length - 1]
+        : null;
+    const effectiveShowTail =
+      !!shouldShowTail &&
+      (!lastLegacyHeadingSection || engine.hasInjectableTail(lastLegacyHeadingSection));
+    return engine.renderStreamingDocument(
+      output,
+      effectiveShowTail,
+      useIncrementalBlocks ? minSectionChars : DEFAULT_MIN_SECTION_CHARS,
+    );
+  }, [
+    output,
+    sections,
+    useSlotStreaming,
+    legacyHeadingSections,
+    engine,
+    shouldShowTail,
+    useIncrementalBlocks,
+    minSectionChars,
+    purifySig,
+  ]);
 
   if (!output) {
     return null;
   }
 
-  const tailBlockIndex = blocks && shouldShowTail ? engine.resolveTailBlockIndex(blocks) : -1;
-
-  // Blocks are rendered as siblings inside the same root element, so the
+  // Sections are rendered as siblings inside the same root element, so the
   // DOM is identical to the whole-document render; only the React tree differs.
-  const sectionedContent = blocks
-    ? blocks.map((block, index) => (
+  const sectionedContent = sections
+    ? sections.map((section, index) => (
         <Section
+          // Sections are positional: section N is stable once section N+1 exists.
           key={index}
-          content={block}
-          engine={engine}
-          isComplete={index < blocks.length - 1}
-          injectTail={index === tailBlockIndex}
+          content={section}
+          parser={parser}
+          renderer={renderer}
+          purifySig={purifySig}
+          injectTail={!!shouldShowTail && index === sections.length - 1}
         />
       ))
     : null;
@@ -222,7 +256,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   return (
     <>
       <div ref={rootRef} className={mergedCls} style={style}>
-        {sectionedContent ?? renderedContent}
+        {sectionedContent ?? (useSlotStreaming ? slotRenderedContent : staticRenderedContent)}
       </div>
       {debug ? <DebugPanel /> : null}
     </>

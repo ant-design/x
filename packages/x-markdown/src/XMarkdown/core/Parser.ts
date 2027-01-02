@@ -1,4 +1,4 @@
-import { Marked, type MarkedExtension, Renderer, Token, Tokens } from 'marked';
+import { Lexer, Marked, type MarkedExtension, Renderer, Token, Tokens } from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 import { XMarkdownProps } from '../interface';
 
@@ -67,6 +67,8 @@ type ParseOptions = {
   injectTail?: boolean;
 };
 
+export type TailOutcome = 'injected' | 'blocked' | 'none';
+
 export const other = {
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
   escapeTest: /[&<>"'/]/,
@@ -111,22 +113,14 @@ const PLACEHOLDER_PREFIX = '\uE000X_MD_NL_';
 const PLACEHOLDER_SUFFIX = '\uE001';
 const PLACEHOLDER_REGEX = /\uE000X_MD_NL_\d+\uE001/g;
 const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
-const LATEX_STATEFUL_MACROS_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
+const LATEX_STATEFUL_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
+const LATEX_ORIG_RENDERER = Symbol.for('x-markdown.latex.orig-renderer');
+const LATEX_ORIG_TOKENIZER = Symbol.for('x-markdown.latex.orig-tokenizer');
+const LATEX_ORIG_START = Symbol.for('x-markdown.latex.orig-start');
 
-// Inline-only Marked TokenizerObject methods cannot span or alter top-level block boundaries.
-const INLINE_ONLY_TOKENIZER_KEYS = new Set([
-  'escape',
-  'tag',
-  'link',
-  'reflink',
-  'emStrong',
-  'codespan',
-  'br',
-  'del',
-  'autolink',
-  'url',
-  'inlineText',
-]);
+// Verified container tags whose independent per-block HTML parsing never triggers
+// browser foster-parenting or invalid anchor/table nesting across sibling blocks.
+const SAFE_SPLIT_PARAGRAPH_TAGS = new Set(['p', 'div', 'span']);
 
 // Type for tokens that can be marked for tail injection
 type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
@@ -136,11 +130,11 @@ class Parser {
   markdownInstance: Marked;
   public readonly canSplitBlocks: boolean;
   public readonly canFastLex: boolean;
+  public readonly canSlotCacheStreaming: boolean;
   public readonly hasBlockLatex: boolean;
   public readonly hasStatefulLatexMacros: boolean;
-  private inlineLatexRenderer?: (token: any) => string;
-  private blockLatexRenderer?: (token: any) => string;
   private injectTail = false;
+  private lastTailOutcome: TailOutcome = 'none';
 
   constructor(options: ParserOptions = {}) {
     this.options = options;
@@ -149,63 +143,63 @@ class Parser {
     const cfg = options.markedConfig;
     const extensions = cfg?.extensions;
     let allExtensionsBrandedLatex = true;
-    let anyStatefulLatexMacros = false;
+    let allExtensionsPureLatexRenderer = true;
+    let anyStatefulLatex = false;
+    let hasBlockLatex = false;
+
     if (Array.isArray(extensions)) {
       for (const ext of extensions) {
-        const branded = ext as unknown as Record<symbol, boolean> | undefined;
+        const branded = ext as unknown as Record<symbol, unknown> | undefined;
         if (!branded?.[LATEX_EXTENSION_BRAND]) {
           allExtensionsBrandedLatex = false;
+          allExtensionsPureLatexRenderer = false;
         } else {
-          if (branded[LATEX_STATEFUL_MACROS_BRAND]) {
-            anyStatefulLatexMacros = true;
+          if (branded[LATEX_STATEFUL_BRAND]) {
+            anyStatefulLatex = true;
           }
-          if (
-            ext.name === 'inlineKatex' &&
-            'renderer' in ext &&
-            typeof ext.renderer === 'function'
-          ) {
-            this.inlineLatexRenderer = ext.renderer as (token: any) => string;
-          } else if (
-            ext.name === 'blockKatex' &&
-            'renderer' in ext &&
-            typeof ext.renderer === 'function'
-          ) {
-            this.blockLatexRenderer = ext.renderer as (token: any) => string;
+          if ('renderer' in ext && branded[LATEX_ORIG_RENDERER] !== ext.renderer) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if ('tokenizer' in ext && branded[LATEX_ORIG_TOKENIZER] !== ext.tokenizer) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if ('start' in ext && branded[LATEX_ORIG_START] !== ext.start) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if (ext.name === 'blockKatex') {
+            hasBlockLatex = true;
           }
         }
       }
     } else if (extensions) {
       allExtensionsBrandedLatex = false;
+      allExtensionsPureLatexRenderer = false;
     }
 
-    this.hasBlockLatex = Boolean(this.blockLatexRenderer);
-    this.hasStatefulLatexMacros = anyStatefulLatexMacros;
+    this.hasBlockLatex = hasBlockLatex;
+    this.hasStatefulLatexMacros = anyStatefulLatex;
 
-    const hasBlockLevelCustomTokenizer = cfg?.tokenizer
-      ? Object.keys(cfg.tokenizer).some((key) => !INLINE_ONLY_TOKENIZER_KEYS.has(key))
-      : false;
-    const hasBlockLevelUnknownExtension = Array.isArray(extensions)
-      ? extensions.some((ext) => {
-          if (!ext) return true;
-          const branded = ext as unknown as Record<symbol, boolean>;
-          return !branded[LATEX_EXTENSION_BRAND] && 'level' in ext && ext.level !== 'inline';
-        })
-      : Boolean(extensions);
+    const pTag = (options.paragraphTag || 'p').toLowerCase();
+    const isSafeParagraphTag = SAFE_SPLIT_PARAGRAPH_TAGS.has(pTag);
 
     this.canSplitBlocks =
+      isSafeParagraphTag &&
       !options.protectCustomTagNewlines &&
       !options.disableCustomTagBlockMarkdown &&
+      !cfg?.pedantic &&
       !cfg?.hooks &&
-      !cfg?.async &&
-      !hasBlockLevelCustomTokenizer &&
-      !hasBlockLevelUnknownExtension;
-
-    this.canFastLex =
-      this.canSplitBlocks &&
-      !options.escapeRawHtml &&
-      !cfg?.renderer &&
       !cfg?.walkTokens &&
-      allExtensionsBrandedLatex;
+      !cfg?.renderer &&
+      !cfg?.tokenizer &&
+      !cfg?.silent &&
+      !cfg?.async &&
+      !anyStatefulLatex &&
+      allExtensionsBrandedLatex &&
+      allExtensionsPureLatexRenderer;
+
+    this.canFastLex = this.canSplitBlocks && !options.escapeRawHtml;
+
+    this.canSlotCacheStreaming = this.canSplitBlocks;
 
     this.configureLinkRenderer();
     this.configureParagraphRenderer();
@@ -217,18 +211,42 @@ class Parser {
     this.markdownInstance.use(options.markedConfig || {});
   }
 
-  public lex(content: string): Token[] {
-    return this.markdownInstance.lexer(content);
+  public lexBlocks(normalizedSrc: string): { tokens: Token[]; hasLinks: boolean } {
+    const lexer = new Lexer(this.markdownInstance.defaults);
+    const tokens = lexer.blockTokens(normalizedSrc, []);
+    return {
+      tokens,
+      hasLinks: Object.keys(lexer.tokens.links).length > 0,
+    };
   }
 
-  public renderLatexToken(token: any, isInline: boolean): string {
-    if (isInline && this.inlineLatexRenderer) {
-      return this.inlineLatexRenderer(token);
-    }
-    if (!isInline && this.blockLatexRenderer) {
-      return this.blockLatexRenderer(token);
-    }
-    return '';
+  public extractHtmlTokenRaws(markdownSnippet: string): string[] {
+    const tokens = this.markdownInstance.lexer(markdownSnippet);
+    const out: string[] = [];
+    const visit = (list: Token[] | undefined) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (t.type === 'html' || t.type === 'tag') {
+          out.push(t.raw);
+        }
+        if ('tokens' in t && Array.isArray(t.tokens)) {
+          visit(t.tokens);
+        }
+        if (t.type === 'list') {
+          const items = (t as Tokens.List).items;
+          for (let j = 0; j < items.length; j++) visit(items[j].tokens);
+        } else if (t.type === 'table') {
+          const tbl = t as Tokens.Table;
+          for (let c = 0; c < tbl.header.length; c++) visit(tbl.header[c].tokens);
+          for (let r = 0; r < tbl.rows.length; r++) {
+            for (let c = 0; c < tbl.rows[r].length; c++) visit(tbl.rows[r][c].tokens);
+          }
+        }
+      }
+    };
+    visit(tokens);
+    return out;
   }
 
   /**
@@ -363,9 +381,14 @@ class Parser {
         processAllTokens(tokens) {
           if (!parser.injectTail) return tokens;
 
-          const lastTextToken = parser.findLastTextToken(tokens as Token[]);
-          if (lastTextToken) {
-            (lastTextToken as MarkableToken)[TAIL_MARKER] = true;
+          const lastNonEmpty = parser.findLastNonEmptyToken(tokens as Token[]);
+          if (lastNonEmpty?.type === 'text') {
+            (lastNonEmpty as MarkableToken)[TAIL_MARKER] = true;
+            parser.lastTailOutcome = 'injected';
+          } else if (lastNonEmpty) {
+            parser.lastTailOutcome = 'blocked';
+          } else {
+            parser.lastTailOutcome = 'none';
           }
           return tokens;
         },
@@ -550,25 +573,19 @@ class Parser {
     return null;
   }
 
-  /**
-   * Find the last text token in the token tree
-   * Returns null if the last non-empty token is not a text type (e.g., HTML/incomplete component)
-   */
-  private findLastTextToken(tokens: Token[]): Token | null {
-    const lastNonEmptyToken = this.findLastNonEmptyToken(tokens);
-
-    // If the last token is not text type, don't inject tail
-    // This prevents tail from appearing before incomplete components
-    if (lastNonEmptyToken?.type !== 'text') {
-      return null;
-    }
-
-    return lastNonEmptyToken;
+  public parseWithTailInfo(
+    content: string,
+    parseOptions?: ParseOptions,
+  ): { html: string; tailOutcome: TailOutcome } {
+    this.lastTailOutcome = 'none';
+    const html = this.parse(content, parseOptions);
+    return { html, tailOutcome: this.lastTailOutcome };
   }
 
   public parse(content: string, parseOptions?: ParseOptions) {
     // Set tail injection flag
     this.injectTail = parseOptions?.injectTail ?? false;
+    this.lastTailOutcome = 'none';
 
     // Protect custom tags if needed
     if (this.options.protectCustomTagNewlines || this.options.disableCustomTagBlockMarkdown) {

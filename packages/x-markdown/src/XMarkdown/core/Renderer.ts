@@ -1,7 +1,7 @@
 import type { Config as DOMPurifyConfig } from 'dompurify';
 import DOMPurify from 'dompurify';
 import type { DOMNode, Element } from 'html-react-parser';
-import parseHtml, { domToReact } from 'html-react-parser';
+import parseHtml, { domToReact, htmlToDOM } from 'html-react-parser';
 import React, { ReactNode } from 'react';
 import AnimationText from '../AnimationText';
 import type { ComponentProps, StreamingOption, XMarkdownProps } from '../interface';
@@ -16,36 +16,148 @@ interface RendererOptions {
   streaming?: StreamingOption;
 }
 
-/**
- * Fix for DOMPurify 3.x in environments (e.g., happy-dom) where the cached
- * Node.prototype getters return incorrect values for elements created in a
- * different document context (the template content owner document).
- *
- * DOMPurify 3.x caches property getters from Node.prototype at module
- * initialization time:
- *   const getNodeName = lookupGetter(Node.prototype, 'nodeName');
- *   const getNodeValue = lookupGetter(Node.prototype, 'nodeValue');
- *
- * In happy-dom, calling these cached getters on elements from the template
- * content owner document returns empty string / null respectively, while
- * direct property access returns the correct value. This causes DOMPurify
- * to compute empty tagNames and strip nearly all elements from the output.
- *
- * The fix patches Node.prototype.nodeName and Node.prototype.nodeValue with
- * safe fallbacks that use direct property access when the cached getter
- * returns a falsy value. Then a fresh DOMPurify instance is created that
- * picks up the patched getters.
- *
- * This is idempotent — calling it multiple times has no additional effect.
- */
+const VALID_DOMPURIFY_HOOKS = new Set([
+  'beforeSanitizeElements',
+  'uponSanitizeElement',
+  'afterSanitizeElements',
+  'beforeSanitizeAttributes',
+  'uponSanitizeAttribute',
+  'afterSanitizeAttributes',
+  'beforeSanitizeShadowDOM',
+  'uponSanitizeShadowNode',
+  'afterSanitizeShadowDOM',
+]);
+const activeDomPurifyHooks = new Map<string, Array<(...args: any[]) => void>>();
+const purifyFnIds = new WeakMap<(...args: any[]) => unknown, number>();
+let nextPurifyFnId = 1;
+let domPurifyPolicyEpoch = 0;
+let domPurifyHookTrackerInstalled = false;
 let patchedDOMPurify: typeof DOMPurify | null = null;
 
+function getPurifyFnId(fn: (...args: any[]) => unknown): number {
+  let id = purifyFnIds.get(fn);
+  if (id === undefined) {
+    id = nextPurifyFnId++;
+    purifyFnIds.set(fn, id);
+  }
+  return id;
+}
+
+function installDomPurifyHookTracker() {
+  if (domPurifyHookTrackerInstalled || typeof DOMPurify?.addHook !== 'function') return;
+  domPurifyHookTrackerInstalled = true;
+
+  const origAddHook = DOMPurify.addHook.bind(DOMPurify);
+  const origRemoveHook = DOMPurify.removeHook.bind(DOMPurify);
+  const origRemoveHooks = DOMPurify.removeHooks.bind(DOMPurify);
+  const origRemoveAllHooks = DOMPurify.removeAllHooks.bind(DOMPurify);
+  const origSetConfig =
+    typeof DOMPurify.setConfig === 'function' ? DOMPurify.setConfig.bind(DOMPurify) : null;
+  const origClearConfig =
+    typeof DOMPurify.clearConfig === 'function' ? DOMPurify.clearConfig.bind(DOMPurify) : null;
+
+  // Discover any hooks already registered on DOMPurify before XMarkdown was imported
+  for (const entryPoint of VALID_DOMPURIFY_HOOKS) {
+    const preExisting: Array<(...args: any[]) => void> = [];
+    while (true) {
+      const popped = (origRemoveHook as any)(entryPoint);
+      if (typeof popped !== 'function') break;
+      preExisting.push(popped);
+    }
+    if (preExisting.length > 0) {
+      preExisting.reverse();
+      for (const fn of preExisting) {
+        (origAddHook as any)(entryPoint, fn);
+      }
+      activeDomPurifyHooks.set(entryPoint, [...preExisting]);
+    }
+  }
+
+  DOMPurify.addHook = ((entryPoint: any, hookFunction: any) => {
+    if (typeof hookFunction === 'function' && VALID_DOMPURIFY_HOOKS.has(entryPoint)) {
+      const list = activeDomPurifyHooks.get(entryPoint) ?? [];
+      list.push(hookFunction);
+      activeDomPurifyHooks.set(entryPoint, list);
+      domPurifyPolicyEpoch += 1;
+      if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+        (patchedDOMPurify as any).addHook(entryPoint, hookFunction);
+      }
+    }
+    return origAddHook(entryPoint, hookFunction);
+  }) as typeof DOMPurify.addHook;
+
+  DOMPurify.removeHook = ((entryPoint: any, hookFunction?: any) => {
+    if (VALID_DOMPURIFY_HOOKS.has(entryPoint)) {
+      const list = activeDomPurifyHooks.get(entryPoint);
+      if (list && list.length > 0) {
+        if (hookFunction !== undefined) {
+          const idx = list.lastIndexOf(hookFunction);
+          if (idx !== -1) list.splice(idx, 1);
+        } else {
+          list.pop();
+        }
+        if (list.length === 0) activeDomPurifyHooks.delete(entryPoint);
+      }
+      domPurifyPolicyEpoch += 1;
+      if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+        (patchedDOMPurify as any).removeHook(entryPoint, hookFunction);
+      }
+    }
+    return origRemoveHook(entryPoint, hookFunction);
+  }) as typeof DOMPurify.removeHook;
+
+  DOMPurify.removeHooks = ((entryPoint: any) => {
+    if (VALID_DOMPURIFY_HOOKS.has(entryPoint)) {
+      activeDomPurifyHooks.delete(entryPoint);
+      domPurifyPolicyEpoch += 1;
+      if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+        (patchedDOMPurify as any).removeHooks(entryPoint);
+      }
+    }
+    return origRemoveHooks(entryPoint);
+  }) as typeof DOMPurify.removeHooks;
+
+  DOMPurify.removeAllHooks = (() => {
+    activeDomPurifyHooks.clear();
+    domPurifyPolicyEpoch += 1;
+    if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+      patchedDOMPurify.removeAllHooks();
+    }
+    return origRemoveAllHooks();
+  }) as typeof DOMPurify.removeAllHooks;
+
+  if (origSetConfig) {
+    DOMPurify.setConfig = ((cfg?: DOMPurifyConfig) => {
+      domPurifyPolicyEpoch += 1;
+      if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+        patchedDOMPurify.setConfig(cfg);
+      }
+      return origSetConfig(cfg);
+    }) as typeof DOMPurify.setConfig;
+  }
+
+  if (origClearConfig) {
+    DOMPurify.clearConfig = (() => {
+      domPurifyPolicyEpoch += 1;
+      if (patchedDOMPurify && patchedDOMPurify !== DOMPurify) {
+        patchedDOMPurify.clearConfig();
+      }
+      return origClearConfig();
+    }) as typeof DOMPurify.clearConfig;
+  }
+}
+
+installDomPurifyHookTracker();
+
+export function hasActiveDomPurifyHooks(): boolean {
+  return activeDomPurifyHooks.size > 0;
+}
+
 function createPatchedDOMPurify(): typeof DOMPurify {
+  installDomPurifyHookTracker();
   if (patchedDOMPurify) return patchedDOMPurify;
 
   if (typeof window !== 'undefined' && typeof Node !== 'undefined') {
-    // Detect if the Node.prototype.nodeName getter is broken for template
-    // content elements (the happy-dom bug).
     try {
       const template = document.createElement('template');
       template.innerHTML = '<test-detect></test-detect>';
@@ -54,8 +166,6 @@ function createPatchedDOMPurify(): typeof DOMPurify {
         const nodeNameGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName')?.get;
         const nodeValueGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue')?.get;
 
-        // If the cached getter returns empty/falsy for an element that has
-        // a valid nodeName via direct access, we need to patch.
         const needsNodeNamePatch =
           nodeNameGetter && testEl.nodeName && !nodeNameGetter.call(testEl);
 
@@ -65,11 +175,9 @@ function createPatchedDOMPurify(): typeof DOMPurify {
             get: function (this: Node) {
               const value = originalNodeNameGet!.call(this);
               if (value) return value;
-              // Fallback: for Element nodes, use tagName directly
               if (this.nodeType === 1 && 'tagName' in this) {
                 return (this as unknown as { tagName: string }).tagName;
               }
-              // Fallback: standard nodeName values for other node types
               switch (this.nodeType) {
                 case 3:
                   return '#text';
@@ -91,7 +199,6 @@ function createPatchedDOMPurify(): typeof DOMPurify {
           });
         }
 
-        // Check if nodeValue getter is also broken for text nodes
         const needsNodeValuePatch =
           nodeValueGetter &&
           (() => {
@@ -100,7 +207,6 @@ function createPatchedDOMPurify(): typeof DOMPurify {
             if (!textNode) return false;
             const viaGetter = nodeValueGetter.call(textNode);
             const viaDirect = textNode.nodeValue;
-            // getter returns null/undefined but direct access returns the value
             return viaDirect != null && viaGetter == null;
           })();
 
@@ -110,8 +216,6 @@ function createPatchedDOMPurify(): typeof DOMPurify {
             get: function (this: Node) {
               const value = originalNodeValueGet!.call(this);
               if (value !== null && value !== undefined) return value;
-              // For CharacterData nodes (text, comment, CDATA), fall back to
-              // the .data property which stores the text content in happy-dom.
               if (
                 (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 8) &&
                 'data' in this
@@ -126,54 +230,81 @@ function createPatchedDOMPurify(): typeof DOMPurify {
         }
 
         if (needsNodeNamePatch || needsNodeValuePatch) {
-          // Create a fresh DOMPurify instance that will re-read (and cache)
-          // the patched getters from Node.prototype.
-          patchedDOMPurify = DOMPurify(window);
+          const instance = DOMPurify(window);
+          for (const [entryPoint, fns] of activeDomPurifyHooks.entries()) {
+            for (const fn of fns) {
+              instance.addHook(entryPoint as any, fn as any);
+            }
+          }
+          patchedDOMPurify = instance;
           return patchedDOMPurify;
         }
       }
     } catch {
-      // If detection fails (e.g., in SSR), fall through to default DOMPurify
+      // Fall through to default DOMPurify in non-DOM/SSR environments
     }
   }
 
-  // No patching needed — use the default exported instance
   patchedDOMPurify = DOMPurify;
   return patchedDOMPurify;
 }
 
 class Renderer {
   private readonly options: RendererOptions;
-  private readonly cachedPurifyConfig: DOMPurifyConfig;
-  private readonly customComponentNames: string[];
-  public readonly canFastRender: boolean;
   private static readonly NON_WHITESPACE_REGEX = /[^\r\n\s]+/;
   private static readonly EMPTY_UNCLOSED_SET = new Set<string>();
 
   constructor(options: RendererOptions) {
     this.options = options;
-    this.customComponentNames = Object.keys(this.options.components ?? {});
-    this.cachedPurifyConfig = this.configureDOMPurify();
-    this.canFastRender = !options.streaming?.enableAnimation;
   }
 
-  public getComponents(): XMarkdownProps['components'] {
-    return this.options.components;
+  public getUserComponentNames(): string[] {
+    return Object.keys(this.options.components ?? {}).filter((name) => name !== 'xmd-tail');
   }
 
-  public getComponentsProps(): XMarkdownProps['componentsProps'] {
-    return this.options.componentsProps;
+  public hasUserComponents(): boolean {
+    const comps = this.options.components;
+    if (!comps) return false;
+    for (const key of Object.keys(comps)) {
+      if (key !== 'xmd-tail') return true;
+    }
+    return false;
   }
 
-  public getUserDompurifyConfig(): DOMPurifyConfig | undefined {
-    return this.options.dompurifyConfig;
+  public canCachePureNativeSlots(): boolean {
+    return (
+      !this.hasUserComponents() &&
+      !this.options.streaming?.enableAnimation &&
+      !this.options.dompurifyConfig?.WHOLE_DOCUMENT &&
+      !hasActiveDomPurifyHooks()
+    );
+  }
+
+  public getPurifySignature(): string {
+    const cfg = this.options.dompurifyConfig;
+    const base = `${domPurifyPolicyEpoch}:${hasActiveDomPurifyHooks() ? '1' : '0'}`;
+    if (!cfg) return base;
+    try {
+      const serialized = JSON.stringify(cfg, (_k, v) => {
+        if (typeof v === 'function') return `__fn_${getPurifyFnId(v)}`;
+        if (v instanceof RegExp) return v.toString();
+        return v;
+      });
+      return `${base}:${serialized}`;
+    } catch {
+      return `${base}:${Date.now()}`;
+    }
   }
 
   private detectUnclosedTags(htmlString: string): Set<string> {
-    if (this.customComponentNames.length === 0 || !htmlString.includes('<')) {
+    if (typeof htmlString !== 'string' || !htmlString.includes('<')) {
       return Renderer.EMPTY_UNCLOSED_SET;
     }
-    return detectUnclosedComponentTags(htmlString, this.customComponentNames);
+    const componentNames = Object.keys(this.options.components ?? {});
+    if (componentNames.length === 0) {
+      return Renderer.EMPTY_UNCLOSED_SET;
+    }
+    return detectUnclosedComponentTags(htmlString, componentNames);
   }
 
   /**
@@ -288,10 +419,34 @@ class Renderer {
     });
   }
 
+  public parseHtmlToDomNodes(htmlString: string): DOMNode[] {
+    if (!htmlString) return [];
+    const purifyConfig = this.configureDOMPurify();
+    if (typeof DOMPurify.sanitize !== 'function') {
+      return sanitizeHtmlToDomForSSR(htmlString, purifyConfig);
+    }
+    const purify = createPatchedDOMPurify();
+    const cleanHtml = purify.sanitize(htmlString, purifyConfig);
+    return cleanHtml ? (htmlToDOM(cleanHtml, { lowerCaseAttributeNames: false }) as DOMNode[]) : [];
+  }
+
+  public renderPureNativeDomSlot(domNodes: DOMNode[], topLevelOffset: number): ReactNode[] {
+    if (domNodes.length === 0) return [];
+    const cidRef = { current: 0, tagIndexes: {} };
+    const replace = this.createReplaceElement(Renderer.EMPTY_UNCLOSED_SET, cidRef);
+    const local = domToReact(domNodes, { replace });
+    const arr = Array.isArray(local) ? local : local !== null && local !== undefined ? [local] : [];
+    return arr.map((item, idx) =>
+      React.isValidElement(item) && item.key !== 'x-markdown-tail'
+        ? React.cloneElement(item, { key: String(topLevelOffset + idx) })
+        : item,
+    );
+  }
+
   public processHtml(htmlString: string): React.ReactNode {
     const unclosedTags = this.detectUnclosedTags(htmlString);
     const cidRef = { current: 0, tagIndexes: {} };
-    const purifyConfig = this.cachedPurifyConfig;
+    const purifyConfig = this.configureDOMPurify();
     const replace = this.createReplaceElement(unclosedTags, cidRef);
 
     // SSR / no DOM: DOMPurify requires a browser DOM, so fall back to pure-JS
@@ -307,35 +462,6 @@ class Renderer {
 
     // Use DOMPurify to clean HTML while preserving custom components and target attributes
     const cleanHtml = purify.sanitize(htmlString, purifyConfig);
-
-    return parseHtml(cleanHtml, { replace });
-  }
-
-  public sanitizeAndRender(htmlString: string): { cleanHtml: string; node: React.ReactNode } {
-    const unclosedTags = this.detectUnclosedTags(htmlString);
-    const cidRef = { current: 0, tagIndexes: {} };
-    const purifyConfig = this.cachedPurifyConfig;
-    const replace = this.createReplaceElement(unclosedTags, cidRef);
-
-    if (typeof DOMPurify.sanitize !== 'function') {
-      const cleanNodes = sanitizeHtmlToDomForSSR(htmlString, purifyConfig);
-      return { cleanHtml: htmlString, node: domToReact(cleanNodes, { replace }) };
-    }
-
-    const purify = createPatchedDOMPurify();
-    const cleanHtml = purify.sanitize(htmlString, purifyConfig);
-    return { cleanHtml, node: parseHtml(cleanHtml, { replace }) };
-  }
-
-  public renderSanitizedHtml(cleanHtml: string): React.ReactNode {
-    if (!cleanHtml) return null;
-    const cidRef = { current: 0, tagIndexes: {} };
-    const replace = this.createReplaceElement(Renderer.EMPTY_UNCLOSED_SET, cidRef);
-
-    if (typeof DOMPurify.sanitize !== 'function') {
-      const cleanNodes = sanitizeHtmlToDomForSSR(cleanHtml, this.cachedPurifyConfig);
-      return domToReact(cleanNodes, { replace });
-    }
 
     return parseHtml(cleanHtml, { replace });
   }

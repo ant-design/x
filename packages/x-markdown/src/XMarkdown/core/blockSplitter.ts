@@ -1,193 +1,144 @@
-import { Lexer } from 'marked';
-import { detectUnclosedComponentTags } from './detectUnclosedComponentTags';
+import { htmlToDOM } from 'html-react-parser';
+import type { Token, Tokens } from 'marked';
 
-const ATX_HEADING_COL0 = /^#{1,6}(?:[ \t]|$)/;
-const ATX_HEADING_ANY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const BLANK_MD_LINE = /^[ \t]*$/;
-const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const LIST_ITEM_OPEN = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
-const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const INDENTED_CODE_LINE = /^(?: {4,}|\t)/;
-const FOOTNOTE_DEF_LINE = /^ {0,3}\[\^[^\]]+\]:/;
-const DEF_OPEN_BRACKET = /^ {0,3}\[(?!\^)/;
+// Case A: line-start `[` (optionally inside blockquote/list markers) with no closing `]` yet.
+// Uses `\\[\s\S]` + trailing `\\?` so backslash-escaped newlines (`\\\n` or `\\\n\n`) stay held.
+const UNCLOSED_DEF_LABEL_START =
+  /^(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}\[(?:\\[\s\S]|[^[\]\\])*\\?$/m;
+// Case B: `[label]:` present, waiting for destination (including `<...\> b>` or `/a(b)`)
+// or closing multiline title quote/paren.
+const OPEN_DEF_COLON_START =
+  /^(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])[ \t]+))* {0,3}\[(?:\\[\s\S]|[^[\]\\])+\]:[ \t]*(?:\n[ \t]*)?(?:<(?:\\.|[^>\n\\])*>|\S+)?(?:[ \t]+(?:\n[ \t]*)?["'(][\s\S]*)?$/m;
+// Unclosed standalone math block delimiter (`$$` or `\[`) that can span blank lines
+const OPEN_BLOCK_MATH_START = /^ {0,3}(?:\${1,2}(?:[ \t]*\n|[ \t]*$)|\\\[)/;
+const CLOSED_BRACKET_MATH = /^ {0,3}\\\[(?:\\[\s\S]|[^\\]){1,10000}?\\\]/;
 
-// CommonMark HTML block types 1-5 & math blocks that can span blank lines
-const RAW_HTML_TYPE1_OPEN = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
-const HTML_COMMENT_OPEN = /^ {0,3}<!--/;
-const HTML_PI_OPEN = /^ {0,3}<\?/;
-const HTML_CDATA_OPEN = /^ {0,3}<!\[CDATA\[/;
-const HTML_DECL_OPEN = /^ {0,3}<![A-Za-z]/;
-const MATH_DOLLAR_BLOCK = /^ {0,3}(\${1,2})[ \t]*$/;
-const MATH_BRACKET_OPEN = /^ {0,3}\\\[/;
-// CommonMark HTML block types 6-7: run until the next blank line
-const HTML_BLOCK_OPEN = /^ {0,3}<(?:[a-zA-Z]|\/[a-zA-Z]|!|\?)/;
+const MAX_MATH_HOLD_CHARS = 10050;
+const PROBE_TAG = 'xmd-balance-probe-9f3a';
+const PROBE_HTML = `<${PROBE_TAG}></${PROBE_TAG}>`;
 
-const MAX_DEF_CANDIDATE_LINES = 6;
-const MAX_DEF_CANDIDATE_CHARS = 2048;
+let reusableProbeTemplate: HTMLTemplateElement | null = null;
 
-interface RawBlockCloser {
-  closeRegex?: RegExp;
-  closeStr?: string;
-  exact: boolean;
+/**
+ * Verifies with the active environment's own HTML parser (`<template>` in DOM,
+ * `htmlToDOM` in SSR) that `accumulatedHtml` leaves zero open containers,
+ * active formatting elements, foster-parented tables, or unclosed comments/tags.
+ */
+function isHtmlFragmentClosed(accumulatedHtml: string): boolean {
+  if (!accumulatedHtml) return true;
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    if (!reusableProbeTemplate || reusableProbeTemplate.ownerDocument !== document) {
+      reusableProbeTemplate = document.createElement('template');
+    }
+    reusableProbeTemplate.innerHTML = accumulatedHtml + PROBE_HTML;
+    const frag = reusableProbeTemplate.content;
+    const last = frag.lastChild;
+    const ok = Boolean(
+      last &&
+        last.nodeType === 1 &&
+        last.nodeName.toLowerCase() === PROBE_TAG &&
+        frag.querySelectorAll(PROBE_TAG).length === 1,
+    );
+    reusableProbeTemplate.innerHTML = '';
+    return ok;
+  }
+
+  const nodes = htmlToDOM(accumulatedHtml + PROBE_HTML, { lowerCaseAttributeNames: false });
+  const last = nodes[nodes.length - 1] as unknown as {
+    type?: string;
+    name?: string;
+    parent?: unknown;
+  };
+  return Boolean(last && last.type === 'tag' && last.name === PROBE_TAG && last.parent === null);
 }
 
-function detectRawBlockOpen(line: string, enableMathBlocks: boolean): RawBlockCloser | null {
-  const type1 = line.match(RAW_HTML_TYPE1_OPEN);
-  if (type1) {
-    const closeRegex = new RegExp(`</${type1[1]}(?=[\\s>]|$)`, 'i');
-    return closeRegex.test(line) ? null : { closeRegex, exact: false };
-  }
-  if (HTML_COMMENT_OPEN.test(line)) {
-    return line.includes('-->') ? null : { closeStr: '-->', exact: false };
-  }
-  if (HTML_PI_OPEN.test(line)) {
-    return line.includes('?>') ? null : { closeStr: '?>', exact: false };
-  }
-  if (HTML_CDATA_OPEN.test(line)) {
-    return line.includes(']]>') ? null : { closeStr: ']]>', exact: false };
-  }
-  if (HTML_DECL_OPEN.test(line)) {
-    return line.includes('>') ? null : { closeStr: '>', exact: false };
-  }
-  if (enableMathBlocks) {
-    const dollar = line.match(MATH_DOLLAR_BLOCK);
-    if (dollar) {
-      return { closeStr: dollar[1], exact: true };
-    }
-    if (MATH_BRACKET_OPEN.test(line)) {
-      return line.includes('\\]') ? null : { closeStr: '\\]', exact: false };
-    }
-  }
-  return null;
-}
+export type BlockLexerFn = (normalizedSrc: string) => { tokens: Token[]; hasLinks: boolean };
+export type HtmlTokenExtractorFn = (markdownSnippet: string) => string[];
 
-function closesRawBlock(line: string, raw: RawBlockCloser): boolean {
-  if (raw.closeRegex) {
-    return raw.closeRegex.test(line);
+function collectBlockTokenHtml(
+  token: Token,
+  htmlParts: string[],
+  extractHtmlRaws: HtmlTokenExtractorFn,
+): boolean {
+  if (
+    token.type === 'code' ||
+    token.type === 'space' ||
+    token.type === 'hr' ||
+    token.type === 'blockKatex' ||
+    !token.raw.includes('<')
+  ) {
+    return true;
   }
-  return raw.exact ? line.trim() === raw.closeStr : line.toLowerCase().includes(raw.closeStr!);
-}
-
-function stripContainerMarkers(line: string): {
-  stripped: string;
-  bqDepth: number;
-  hadListMarker: boolean;
-} {
-  let rest = line;
-  let bqDepth = 0;
-  let hadListMarker = false;
-  while (true) {
-    const bq = rest.match(/^ {0,3}> ?/);
-    if (bq) {
-      rest = rest.slice(bq[0].length);
-      bqDepth += 1;
-      continue;
-    }
-    const li = rest.match(/^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
-    if (li) {
-      rest = rest.slice(li[0].length);
-      hadListMarker = true;
-      continue;
-    }
-    break;
+  if (token.type === 'html') {
+    htmlParts.push(token.raw);
+    return true;
   }
-  return { stripped: rest, bqDepth, hadListMarker };
-}
+  if (token.type === 'blockquote') {
+    const bq = token as Tokens.Blockquote;
+    for (let i = 0; i < bq.tokens.length; i++) {
+      if (!collectBlockTokenHtml(bq.tokens[i], htmlParts, extractHtmlRaws)) return false;
+    }
+    return true;
+  }
+  if (token.type === 'list') {
+    const list = token as Tokens.List;
+    for (let i = 0; i < list.items.length; i++) {
+      const itemTokens = list.items[i].tokens;
+      for (let j = 0; j < itemTokens.length; j++) {
+        if (!collectBlockTokenHtml(itemTokens[j], htmlParts, extractHtmlRaws)) return false;
+      }
+    }
+    return true;
+  }
 
-function hasLexedReferenceDefinition(candidateSnippet: string): boolean {
-  if (!candidateSnippet.includes(']:')) return false;
-  return Object.keys(Lexer.lex(candidateSnippet, { gfm: true }).links).length > 0;
+  const trimmedEnd = token.raw.trimEnd();
+  if (/<!--(?![\s\S]*-->)|<\/?[A-Za-z][A-Za-z0-9:-]*[^>]*$/.test(trimmedEnd)) {
+    return false;
+  }
+  const htmlRaws = extractHtmlRaws(token.raw);
+  for (let i = 0; i < htmlRaws.length; i++) {
+    htmlParts.push(htmlRaws[i]);
+  }
+  return true;
 }
 
 /**
- * O(chunk) incremental top-level Markdown block splitter.
- *
- * Guarantee: For every returned array `blocks`:
- * 1. `blocks.join('') === text` (lossless partition).
- * 2. Parsing each block independently produces identical output to parsing `text`
- *    as a whole document. Whenever a construct with document-wide scope appears
- *    (e.g. `[ref]: url` link/footnote definitions), splitting disables cleanly
- *    and returns `[text]`.
+ * Lexer-verified incremental top-level Markdown block splitter.
  */
 export class IncrementalBlockSplitter {
   private prevText = '';
-  private customTagsKey = '';
-  private customTags: string[] = [];
   private minBlockChars = 0;
   private enableMathBlocks = false;
 
-  /** Offset right after the last processed '\n' */
-  private lineCursor = 0;
-  /** Recorded safe block start offsets (> 0) */
-  private offsets: number[] = [];
+  private frozenSections: string[] = [];
+  private frozenLength = 0;
   private noSplit = false;
 
-  // Container states across completed lines
-  private fence: { char: string; len: number } | null = null;
-  private rawBlock: RawBlockCloser | null = null;
-  private inHtmlBlock = false;
-  private inList = false;
-  private inIndentedCode = false;
-  private prevLineBlank = false;
-  private justClosedBlock = false;
-  private currentBlockMayHaveCustomTag = false;
-
-  // O(1) bounded reference-definition tracker (covers top-level, container, and multi-line targets)
-  private inParagraphForDef = false;
-  private prevBqDepth = 0;
-  private defCandidateLines: string[] = [];
-  private defCandidateChars = 0;
-
-  private reset(
-    customTags: string[],
-    customTagsKey: string,
-    minBlockChars: number,
-    enableMathBlocks: boolean,
-  ) {
+  private reset(minBlockChars: number, enableMathBlocks: boolean) {
     this.prevText = '';
-    this.customTags = customTags;
-    this.customTagsKey = customTagsKey;
     this.minBlockChars = minBlockChars;
     this.enableMathBlocks = enableMathBlocks;
-    this.lineCursor = 0;
-    this.offsets = [];
+    this.frozenSections = [];
+    this.frozenLength = 0;
     this.noSplit = false;
-    this.fence = null;
-    this.rawBlock = null;
-    this.inHtmlBlock = false;
-    this.inList = false;
-    this.inIndentedCode = false;
-    this.prevLineBlank = false;
-    this.justClosedBlock = false;
-    this.currentBlockMayHaveCustomTag = false;
-    this.inParagraphForDef = false;
-    this.prevBqDepth = 0;
-    this.defCandidateLines = [];
-    this.defCandidateChars = 0;
-  }
-
-  private clearDefCandidate() {
-    this.defCandidateLines = [];
-    this.defCandidateChars = 0;
   }
 
   public split(
     text: string,
-    customTags: string[] = [],
+    lexBlocks: BlockLexerFn,
+    extractHtmlRaws: HtmlTokenExtractorFn,
     minBlockChars = 0,
     enableMathBlocks = false,
   ): string[] {
     if (!text) return [];
     const normalizedMinChars = minBlockChars > 0 ? minBlockChars : 0;
-    const tagsKey = customTags.length > 0 ? customTags.join('\0') : '';
     if (
-      tagsKey !== this.customTagsKey ||
       normalizedMinChars !== this.minBlockChars ||
       enableMathBlocks !== this.enableMathBlocks ||
       !text.startsWith(this.prevText)
     ) {
-      this.reset(customTags, tagsKey, normalizedMinChars, enableMathBlocks);
+      this.reset(normalizedMinChars, enableMathBlocks);
     }
     this.prevText = text;
 
@@ -195,333 +146,140 @@ export class IncrementalBlockSplitter {
       return [text];
     }
 
-    // Process newly completed lines (terminated by '\n') in O(new chars)
-    let cursor = this.lineCursor;
-    while (cursor < text.length) {
-      const nl = text.indexOf('\n', cursor);
-      if (nl === -1) break;
-
-      const rawLine = text.slice(cursor, nl);
-      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-      this.consumeCompletedLine(text, line, cursor);
-      cursor = nl + 1;
-
-      if (this.noSplit) {
-        this.lineCursor = cursor;
-        return [text];
-      }
-    }
-    this.lineCursor = cursor;
-
-    // Inspect trailing partial line (without '\n') against bounded definition state
-    if (cursor < text.length && !this.fence && !this.rawBlock && !this.inHtmlBlock) {
-      const tailLine = text.slice(cursor);
-      const { stripped, bqDepth, hadListMarker } = stripContainerMarkers(tailLine);
-      const startsFreshContainer = hadListMarker || bqDepth > this.prevBqDepth;
-      const canStartDef = !this.inParagraphForDef || startsFreshContainer;
-
-      if (canStartDef && FOOTNOTE_DEF_LINE.test(stripped)) {
-        this.noSplit = true;
-        this.offsets = [];
-        return [text];
-      }
-
-      if (this.defCandidateLines.length > 0) {
-        const snippet = `${this.defCandidateLines.join('\n')}\n${stripped}`;
-        if (hasLexedReferenceDefinition(snippet)) {
-          this.noSplit = true;
-          this.offsets = [];
-          return [text];
-        }
-      } else if (canStartDef && DEF_OPEN_BRACKET.test(stripped)) {
-        if (hasLexedReferenceDefinition(stripped)) {
-          this.noSplit = true;
-          this.offsets = [];
-          return [text];
-        }
-      }
+    const tail = text.slice(this.frozenLength);
+    if (!tail) {
+      return this.frozenSections.length > 0 ? [...this.frozenSections] : [text];
     }
 
-    if (this.offsets.length === 0) {
+    let normTail = tail;
+    let normToRaw: number[] | null = null;
+    if (tail.includes('\r')) {
+      normToRaw = [];
+      let normChars = '';
+      for (let i = 0; i < tail.length; i++) {
+        normToRaw.push(i);
+        if (tail[i] === '\r') {
+          normChars += '\n';
+          if (tail[i + 1] === '\n') i += 1;
+        } else {
+          normChars += tail[i];
+        }
+      }
+      normToRaw.push(tail.length);
+      normTail = normChars;
+    }
+
+    let tokens: Token[];
+    let hasLinks: boolean;
+    try {
+      const res = lexBlocks(normTail);
+      tokens = res.tokens;
+      hasLinks = res.hasLinks;
+    } catch {
+      this.noSplit = true;
+      this.frozenSections = [];
+      this.frozenLength = 0;
       return [text];
     }
 
-    const blocks: string[] = [];
-    let start = 0;
-    for (let i = 0; i < this.offsets.length; i++) {
-      const off = this.offsets[i];
-      if (off > text.length) break;
-      if (off > start) {
-        blocks.push(text.slice(start, off));
-        start = off;
+    if (hasLinks) {
+      this.noSplit = true;
+      this.frozenSections = [];
+      this.frozenLength = 0;
+      return [text];
+    }
+
+    if (tokens.length <= 1) {
+      return this.frozenSections.length > 0 ? [...this.frozenSections, tail] : [text];
+    }
+
+    const normStarts = new Array<number>(tokens.length);
+    const normEnds = new Array<number>(tokens.length);
+    let cursor = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      normStarts[i] = cursor;
+      cursor += tokens[i].raw.length;
+      normEnds[i] = cursor;
+    }
+
+    const nextNonSpace = new Array<number>(tokens.length);
+    let upcoming = -1;
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      nextNonSpace[i] = upcoming;
+      if (tokens[i].type !== 'space') {
+        upcoming = i;
       }
     }
-    if (start < text.length) {
-      blocks.push(text.slice(start));
-    }
-    return blocks.length > 0 ? blocks : [text];
-  }
 
-  private canPlaceBoundary(text: string, lineStart: number): boolean {
-    const blockStart = this.offsets.length > 0 ? this.offsets[this.offsets.length - 1] : 0;
-    if (lineStart <= blockStart || lineStart - blockStart < this.minBlockChars) return false;
-    if (this.customTags.length > 0 && this.currentBlockMayHaveCustomTag) {
-      const slice = text.slice(blockStart, lineStart);
-      if (detectUnclosedComponentTags(slice, this.customTags).size > 0) {
-        return false;
+    const toRawOffset = (normPos: number) => (normToRaw ? normToRaw[normPos] : normPos);
+    const sectionHtmlParts: string[] = [];
+    let hasUnclosedTailTag = false;
+    let pendingMultilineHold = false;
+    let sectionRawStart = 0;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!hasUnclosedTailTag && !collectBlockTokenHtml(tok, sectionHtmlParts, extractHtmlRaws)) {
+        hasUnclosedTailTag = true;
       }
-    }
-    return true;
-  }
 
-  private recordBoundary(lineStart: number) {
-    this.offsets.push(lineStart);
-    this.currentBlockMayHaveCustomTag = false;
-  }
-
-  private trackDefinitionOnLine(line: string) {
-    const { stripped, bqDepth, hadListMarker } = stripContainerMarkers(line);
-    if (BLANK_MD_LINE.test(stripped)) {
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      this.prevBqDepth = bqDepth;
-      return;
-    }
-
-    const startsFreshContainer = hadListMarker || bqDepth !== this.prevBqDepth;
-    if (startsFreshContainer) {
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-    }
-    this.prevBqDepth = bqDepth;
-
-    if (this.defCandidateLines.length > 0) {
-      this.defCandidateLines.push(stripped);
-      this.defCandidateChars += stripped.length + 1;
-      const snippet = this.defCandidateLines.join('\n');
-      if (hasLexedReferenceDefinition(snippet)) {
-        this.noSplit = true;
-        this.offsets = [];
-        return;
-      }
-      if (
-        this.defCandidateLines.length >= MAX_DEF_CANDIDATE_LINES ||
-        this.defCandidateChars >= MAX_DEF_CANDIDATE_CHARS
-      ) {
-        this.clearDefCandidate();
-        this.inParagraphForDef = true;
-      }
-      return;
-    }
-
-    if (!this.inParagraphForDef) {
-      if (FOOTNOTE_DEF_LINE.test(stripped)) {
-        this.noSplit = true;
-        this.offsets = [];
-        return;
-      }
-      if (DEF_OPEN_BRACKET.test(stripped)) {
-        if (hasLexedReferenceDefinition(stripped)) {
-          this.noSplit = true;
-          this.offsets = [];
-          return;
+      if (!pendingMultilineHold && tok.type !== 'space' && tok.type !== 'code') {
+        const remainingNormChars = normTail.length - normStarts[i];
+        const remainingFromToken = normTail.slice(normStarts[i]);
+        if (
+          UNCLOSED_DEF_LABEL_START.test(tok.raw) ||
+          UNCLOSED_DEF_LABEL_START.test(remainingFromToken) ||
+          OPEN_DEF_COLON_START.test(remainingFromToken)
+        ) {
+          pendingMultilineHold = true;
+        } else if (
+          this.enableMathBlocks &&
+          tok.type !== 'blockKatex' &&
+          remainingNormChars < MAX_MATH_HOLD_CHARS &&
+          OPEN_BLOCK_MATH_START.test(tok.raw) &&
+          !(tok.raw.trimStart().startsWith('\\[') && CLOSED_BRACKET_MATH.test(remainingFromToken))
+        ) {
+          pendingMultilineHold = true;
         }
-        this.defCandidateLines.push(stripped);
-        this.defCandidateChars = stripped.length;
-        return;
       }
-    }
 
-    // Headings (ATX, empty ATX, or Setext underline closing a paragraph) and thematic breaks do not leave an open paragraph
-    if (
-      ATX_HEADING_ANY.test(stripped) ||
-      THEMATIC_BREAK.test(stripped) ||
-      (this.inParagraphForDef && SETEXT_UNDERLINE.test(stripped))
-    ) {
-      this.inParagraphForDef = false;
-    } else {
-      this.inParagraphForDef = true;
-    }
-  }
+      if (tok.type === 'space') continue;
+      if (hasUnclosedTailTag || pendingMultilineHold) continue;
 
-  private consumeCompletedLine(text: string, line: string, lineStart: number) {
-    const isBlank = BLANK_MD_LINE.test(line);
+      const nextIdx = nextNonSpace[i];
+      if (nextIdx === -1) break;
 
-    // 1. Inside an open code fence
-    if (this.fence) {
-      const closeMatch = line.match(FENCE_OPEN);
-      if (
-        closeMatch &&
-        closeMatch[2][0] === this.fence.char &&
-        closeMatch[2].length >= this.fence.len &&
-        /^[ \t]*$/.test(closeMatch[3])
-      ) {
-        this.fence = null;
-        this.justClosedBlock = true;
-      }
-      this.prevLineBlank = false;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
+      const nextTok = tokens[nextIdx];
+      if (nextTok.type === 'html') continue;
 
-    // 2. Inside a multi-line raw HTML / comment / math block
-    if (this.rawBlock) {
-      if (closesRawBlock(line, this.rawBlock)) {
-        this.rawBlock = null;
-        this.justClosedBlock = true;
-      }
-      this.prevLineBlank = false;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
+      const boundaryIdx = nextIdx - 1;
+      if (tok.type === 'paragraph' && boundaryIdx === i) continue;
 
-    // 3. Inside a CommonMark type 6/7 HTML block (ends on a blank line)
-    if (this.inHtmlBlock) {
-      if (this.customTags.length > 0 && line.includes('<')) {
-        this.currentBlockMayHaveCustomTag = true;
-      }
-      if (isBlank) {
-        this.inHtmlBlock = false;
-        this.prevLineBlank = true;
-      } else {
-        this.prevLineBlank = false;
-      }
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
+      const hasFurtherBlock = nextNonSpace[nextIdx] !== -1;
+      const nextLineCommitted = hasFurtherBlock || nextTok.raw.includes('\n');
+      if (!nextLineCommitted) break;
 
-    // 4. Blank line at top level
-    if (isBlank) {
-      this.prevLineBlank = true;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      this.prevBqDepth = 0;
-      return;
-    }
-
-    // 5. Decide whether `lineStart` begins a guaranteed independent top-level block
-    let shouldSplit = false;
-
-    if (ATX_HEADING_COL0.test(line)) {
-      this.inList = false;
-      this.inIndentedCode = false;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      shouldSplit = true;
-    } else if (this.justClosedBlock) {
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      if (this.inList) {
-        const isCol0 = line[0] !== ' ' && line[0] !== '\t';
-        if (isCol0 && !LIST_ITEM_OPEN.test(line) && !SETEXT_UNDERLINE.test(line)) {
-          this.inList = false;
-          this.inIndentedCode = false;
-          shouldSplit = true;
+      const rawEnd = toRawOffset(normEnds[boundaryIdx]);
+      if (rawEnd - sectionRawStart >= normalizedMinChars) {
+        if (sectionHtmlParts.length > 0 && !isHtmlFragmentClosed(sectionHtmlParts.join(''))) {
+          continue;
         }
-      } else {
-        this.inIndentedCode = false;
-        shouldSplit = true;
-      }
-    } else if (this.prevLineBlank) {
-      if (this.inList) {
-        const isCol0 = line[0] !== ' ' && line[0] !== '\t';
-        if (isCol0 && !LIST_ITEM_OPEN.test(line) && !SETEXT_UNDERLINE.test(line)) {
-          this.inList = false;
-          shouldSplit = true;
-        }
-      } else if (this.inIndentedCode) {
-        if (!INDENTED_CODE_LINE.test(line)) {
-          this.inIndentedCode = false;
-          shouldSplit = true;
-        }
-      } else {
-        shouldSplit = true;
+        this.frozenSections.push(tail.slice(sectionRawStart, rawEnd));
+        sectionHtmlParts.length = 0;
+        sectionRawStart = rawEnd;
+        i = boundaryIdx;
       }
     }
 
-    this.justClosedBlock = false;
-    this.prevLineBlank = false;
-
-    // 6. Update container state entered by this new line BEFORE definition probing
-    // so code fences / raw HTML / indented code lines are never misread as definitions.
-    const fenceOpen = line.match(FENCE_OPEN);
-    if (fenceOpen) {
-      const markerChar = fenceOpen[2][0];
-      const info = fenceOpen[3];
-      if (markerChar !== '`' || !info.includes('`')) {
-        if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
-          this.recordBoundary(lineStart);
-        }
-        this.fence = { char: markerChar, len: fenceOpen[2].length };
-        this.inIndentedCode = false;
-        this.clearDefCandidate();
-        this.inParagraphForDef = false;
-        return;
-      }
+    if (sectionRawStart > 0) {
+      this.frozenLength += sectionRawStart;
     }
 
-    if (!this.inList && !this.inIndentedCode && INDENTED_CODE_LINE.test(line)) {
-      if (shouldSplit || lineStart === 0) {
-        if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
-          this.recordBoundary(lineStart);
-        }
-        this.inIndentedCode = true;
-        this.clearDefCandidate();
-        this.inParagraphForDef = false;
-        return;
-      }
+    if (this.frozenSections.length === 0) {
+      return [text];
     }
 
-    if (this.inIndentedCode && INDENTED_CODE_LINE.test(line)) {
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
-
-    const rawOpen = detectRawBlockOpen(line, this.enableMathBlocks);
-    if (rawOpen) {
-      if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
-        this.recordBoundary(lineStart);
-      }
-      this.rawBlock = rawOpen;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
-
-    if (HTML_BLOCK_OPEN.test(line)) {
-      if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
-        this.recordBoundary(lineStart);
-      }
-      if (this.customTags.length > 0 && line.includes('<')) {
-        this.currentBlockMayHaveCustomTag = true;
-      }
-      this.inHtmlBlock = true;
-      this.clearDefCandidate();
-      this.inParagraphForDef = false;
-      return;
-    }
-
-    // 7. Reference / footnote definition check (O(1) bounded window, disables splitting if matched)
-    this.trackDefinitionOnLine(line);
-    if (this.noSplit) {
-      return;
-    }
-
-    if (shouldSplit && this.canPlaceBoundary(text, lineStart)) {
-      this.recordBoundary(lineStart);
-    }
-
-    if (this.customTags.length > 0 && line.includes('<')) {
-      this.currentBlockMayHaveCustomTag = true;
-    }
-
-    if (!this.inList && LIST_ITEM_OPEN.test(line)) {
-      this.inList = true;
-      this.inIndentedCode = false;
-    }
+    const remainder = text.slice(this.frozenLength);
+    return remainder.length > 0 ? [...this.frozenSections, remainder] : [...this.frozenSections];
   }
 }

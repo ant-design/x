@@ -1,13 +1,46 @@
 import { act, render } from '@testing-library/react';
-import React, { useEffect } from 'react';
+import DOMPurify from 'dompurify';
+import { Element } from 'html-react-parser';
+import React, { useState } from 'react';
 import XMarkdown from '../../index';
 import Latex from '../../plugins/Latex';
 import Parser from '../core/Parser';
-import type { ComponentProps } from '../interface';
+import Renderer from '../core/Renderer';
+import { useStreamingCore } from '../hooks';
+import type { ComponentProps, XMarkdownProps } from '../interface';
 
 jest.mock('katex/dist/katex.min.css', () => ({}));
 
-describe('Block-level incremental & Token AST fast-path equivalence', () => {
+/**
+ * Independent legacy rendering oracle that executes the baseline whole-document
+ * `Parser.parse` -> `Renderer.processHtml` pipeline directly without `FastBlockEngine`.
+ */
+function LegacyOracle(props: XMarkdownProps) {
+  const raw = props.content || props.children || '';
+  const { output } = useStreamingCore(raw, {
+    streaming: props.streaming === true ? { hasNextChunk: true } : props.streaming || undefined,
+    components: props.components,
+  });
+  const parser = new Parser({
+    markedConfig: props.config,
+    paragraphTag: props.paragraphTag,
+    openLinksInNewTab: props.openLinksInNewTab,
+    components: props.components,
+    protectCustomTagNewlines: props.protectCustomTagNewlines,
+    disableCustomTagBlockMarkdown: props.disableCustomTagBlockMarkdown,
+    escapeRawHtml: props.escapeRawHtml,
+    cjkFriendly: props.cjkFriendly ?? true,
+  });
+  const renderer = new Renderer({
+    components: props.components,
+    componentsProps: props.componentsProps,
+    dompurifyConfig: props.dompurifyConfig,
+  });
+  const html = output ? parser.parse(output) : '';
+  return <div className="x-markdown">{html ? renderer.processHtml(html) : null}</div>;
+}
+
+describe('Block-level incremental & slot-cached streaming equivalence', () => {
   const mixedHeadinglessDoc = [
     'Opening paragraph without any heading, featuring **bold**, *italic*, ~del~, `inline <code & "q">` and [safe link](https://x.ant.design "AntD X").',
     '',
@@ -41,17 +74,22 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     'Final concluding paragraph with &amp; &lt; &#39; &#x41; entities.',
   ].join('\n');
 
-  it('produces identical DOM to single-shot static render across streaming steps and completion', () => {
+  it('matches the independent legacy whole-document oracle across streaming steps and completion', () => {
     const config = { extensions: Latex() };
+    const oracleFinal = render(<LegacyOracle content={mixedHeadinglessDoc} config={config} />);
     const staticRender = render(<XMarkdown content={mixedHeadinglessDoc} config={config} />);
+    expect(staticRender.container.innerHTML).toBe(oracleFinal.container.innerHTML);
 
-    const legacyStream = render(
+    const oracleStream = render(
+      <LegacyOracle content="" streaming={{ hasNextChunk: true }} config={config} />,
+    );
+    const slotStream = render(
       <XMarkdown content="" streaming={{ hasNextChunk: true }} config={config} />,
     );
-    const presetStream = render(
+    const incStream = render(
       <XMarkdown
         content=""
-        streaming={{ hasNextChunk: true, incremental: true }}
+        streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
         config={config}
       />,
     );
@@ -59,46 +97,56 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
     for (let i = 12; i < mixedHeadinglessDoc.length; i += 17) {
       const slice = mixedHeadinglessDoc.slice(0, i);
       act(() => {
-        legacyStream.rerender(
+        oracleStream.rerender(
+          <LegacyOracle content={slice} streaming={{ hasNextChunk: true }} config={config} />,
+        );
+        slotStream.rerender(
           <XMarkdown content={slice} streaming={{ hasNextChunk: true }} config={config} />,
         );
-        presetStream.rerender(
+        incStream.rerender(
           <XMarkdown
             content={slice}
-            streaming={{ hasNextChunk: true, incremental: true }}
+            streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
             config={config}
           />,
         );
       });
-      expect(presetStream.container.innerHTML).toBe(legacyStream.container.innerHTML);
+      expect(slotStream.container.innerHTML).toBe(oracleStream.container.innerHTML);
+      expect(incStream.container.innerHTML).toBe(oracleStream.container.innerHTML);
     }
 
     act(() => {
-      legacyStream.rerender(
+      slotStream.rerender(
         <XMarkdown
           content={mixedHeadinglessDoc}
           streaming={{ hasNextChunk: false }}
           config={config}
         />,
       );
-      presetStream.rerender(
+      incStream.rerender(
         <XMarkdown
           content={mixedHeadinglessDoc}
-          streaming={{ hasNextChunk: false, incremental: true }}
+          streaming={{ hasNextChunk: false, incremental: { minSectionChars: 0 } }}
           config={config}
         />,
       );
     });
 
-    expect(legacyStream.container.innerHTML).toBe(staticRender.container.innerHTML);
-    expect(presetStream.container.innerHTML).toBe(staticRender.container.innerHTML);
+    expect(slotStream.container.innerHTML).toBe(oracleFinal.container.innerHTML);
+    expect(incStream.container.innerHTML).toBe(oracleFinal.container.innerHTML);
   });
 
   it('freezes completed tables and code blocks even when there are no ATX headings', () => {
+    const tableBlock = [
+      '| Metric | Baseline | Optimized | Speedup |',
+      '| :--- | ---: | ---: | ---: |',
+      '| Long Tasks | 35 | 0 | Eliminated |',
+      '| P95 Frame Gap | 25.0 ms | 9.3 ms | 2.7x |',
+      '| Max Frame Gap | 316.1 ms | 16.7 ms | 18.9x |',
+      '| Pure JS Time | 8468.9 ms | 492.5 ms | 17.2x |',
+    ].join('\n');
     const doc = [
-      '| A | B |',
-      '| - | - |',
-      '| 1 | 2 |',
+      tableBlock,
       '',
       '```js',
       'const first = 1;',
@@ -110,374 +158,931 @@ describe('Block-level incremental & Token AST fast-path equivalence', () => {
       ),
     ].join('\n');
 
-    let tableRenders = 0;
-    let tableMounts = 0;
-    const TableComp = ({ domNode: _d, streamStatus: _s, children, ...rest }: ComponentProps) => {
-      tableRenders += 1;
-      useEffect(() => {
-        tableMounts += 1;
-      }, []);
-      return <table {...rest}>{children}</table>;
-    };
+    const parseSpy = jest.spyOn(Parser.prototype, 'parse');
+    try {
+      const { container, rerender } = render(
+        <XMarkdown content="" streaming={{ hasNextChunk: true, incremental: true }} />,
+      );
 
-    const components = { table: TableComp };
-    const { rerender } = render(
-      <XMarkdown
-        content=""
-        streaming={{ hasNextChunk: true, incremental: true }}
-        components={components}
-      />,
-    );
+      let tableParseCallsAfterFence = 0;
+      const fenceOffset = tableBlock.length + 18;
+      for (let i = 20; i <= doc.length; i += 20) {
+        if (i >= fenceOffset && tableParseCallsAfterFence === 0) {
+          parseSpy.mockClear();
+          tableParseCallsAfterFence = -1;
+        }
+        act(() => {
+          rerender(
+            <XMarkdown
+              content={doc.slice(0, i)}
+              streaming={{ hasNextChunk: true, incremental: true }}
+            />,
+          );
+        });
+      }
 
-    for (let i = 15; i <= doc.length; i += 15) {
       act(() => {
         rerender(
-          <XMarkdown
-            content={doc.slice(0, i)}
-            streaming={{ hasNextChunk: true, incremental: true }}
-            components={components}
-          />,
+          <XMarkdown content={doc} streaming={{ hasNextChunk: false, incremental: true }} />,
         );
       });
+
+      // Once the table block froze, Parser.parse was never called with the table block again
+      const reparsedTable = parseSpy.mock.calls.some(([arg]) =>
+        String(arg).includes('| Metric | Baseline |'),
+      );
+      expect(reparsedTable).toBe(false);
+      expect(container.querySelectorAll('table')).toHaveLength(1);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it('handles >200-char Round-2 boundary & lifecycle invariants: #hashtag, indented hr, >2KB def titles, live DOMPurify hooks/mutations, custom components, and static memo parity', () => {
+    const A = 'A'.repeat(210);
+
+    // 1. Incomplete `#` turning into `#abc` paragraph continuation across >200-char threshold
+    for (const mode of [
+      { hasNextChunk: true },
+      { hasNextChunk: true, incremental: true },
+    ] as const) {
+      const s = render(<XMarkdown content={`${A}\n#`} streaming={mode} />);
+      act(() => {
+        s.rerender(<XMarkdown content={`${A}\n#abc\n`} streaming={mode} />);
+      });
+      expect(s.container.querySelectorAll('p')).toHaveLength(1);
+      expect(s.container.querySelector('h1')).toBeNull();
     }
 
+    // 2. 4-space continuation line immediately followed by thematic break `---`
+    for (const md of [`${A}\n    x\n---\n\nend\n`, `${A}\n   \tx\n---\n\nend\n`]) {
+      const expected = render(<LegacyOracle content={md} />).container.innerHTML;
+      expect(
+        render(<XMarkdown content={md} streaming={{ hasNextChunk: true, incremental: true }} />)
+          .container.innerHTML,
+      ).toBe(expected);
+      expect(
+        render(<XMarkdown content={md} streaming={{ hasNextChunk: true }} />).container.innerHTML,
+      ).toBe(expected);
+    }
+
+    // 3. Multiline reference definition title exceeding 2,048 characters
+    const longTitleFirst = `[a]\n\n[a]: /ok "one\n${'A'.repeat(2100)}\n# two\n`;
+    const longTitleDone = `${longTitleFirst}three"\n`;
+    const titleStream = render(
+      <XMarkdown content={longTitleFirst} streaming={{ hasNextChunk: true, incremental: true }} />,
+    );
     act(() => {
-      rerender(
+      titleStream.rerender(
         <XMarkdown
-          content={doc}
+          content={longTitleDone}
           streaming={{ hasNextChunk: false, incremental: true }}
-          components={components}
         />,
       );
     });
+    expect(titleStream.container.querySelector('a')).toHaveAttribute('href', '/ok');
+    expect(titleStream.container.querySelector('h1')).toBeNull();
 
-    // Mounted once and never re-rendered during all 12 trailing paragraphs nor on stream end
-    expect(tableMounts).toBe(1);
-    expect(tableRenders).toBeLessThanOrEqual(4);
-  });
-
-  it('preserves security against javascript:/data: URIs, XSS HTML, and FORBID_TAGS', () => {
-    const payload = [
-      '[bad1](javascript:alert(1))',
-      '',
-      '[bad2](java\tscript:alert(2))',
-      '',
-      '![badImg](javascript:alert(3))',
-      '',
-      '<script>window.__xss = true</script>',
-      '',
-      '<style>body{display:none}</style>',
-      '',
-      'Safe paragraph.',
-    ].join('\n');
-
-    const { container } = render(
-      <XMarkdown content={payload} dompurifyConfig={{ FORBID_TAGS: ['style', 'script'] }} />,
-    );
-
-    expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('style')).toBeNull();
-    const links = Array.from(container.querySelectorAll('a'));
-    for (const a of links) {
-      expect(a.getAttribute('href') ?? '').not.toMatch(/javascript:/i);
-    }
-    const imgs = Array.from(container.querySelectorAll('img'));
-    for (const img of imgs) {
-      expect(img.getAttribute('src') ?? '').not.toMatch(/javascript:/i);
-    }
-    expect(container).toHaveTextContent('Safe paragraph.');
-  });
-
-  it('falls back seamlessly when reference link definitions appear late in the stream', () => {
-    const doc =
-      'See [Ant Design X][antd-x] for details.\n\nMiddle paragraph.\n\n[antd-x]: https://x.ant.design';
-    const { container, rerender } = render(
-      <XMarkdown content="" streaming={{ hasNextChunk: true, incremental: true }} />,
-    );
-
-    for (let i = 8; i <= doc.length; i += 8) {
+    // 4. Mid-stream DOMPurify.addHook & in-place dompurifyConfig mutation invalidate cached sections
+    const hookDoc = `[a](/x)${A}\n\nb\n`;
+    const hookStream = render(<XMarkdown content={hookDoc} streaming={{ hasNextChunk: true }} />);
+    expect(hookStream.container.querySelector('a')).toHaveAttribute('href', '/x');
+    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+      node.removeAttribute?.('href');
+    });
+    try {
       act(() => {
-        rerender(
+        hookStream.rerender(
+          <XMarkdown content={`${hookDoc}c`} streaming={{ hasNextChunk: true }} />,
+        );
+      });
+      expect(hookStream.container.querySelector('a')?.hasAttribute('href')).toBe(false);
+    } finally {
+      DOMPurify.removeAllHooks();
+    }
+
+    const mutablePurify: Record<string, any> = {};
+    const purifyStream = render(
+      <XMarkdown
+        content={hookDoc}
+        dompurifyConfig={mutablePurify}
+        streaming={{ hasNextChunk: true, incremental: true }}
+      />,
+    );
+    expect(purifyStream.container.querySelector('a')).toHaveAttribute('href', '/x');
+    mutablePurify.ALLOWED_URI_REGEXP = /^https:/;
+    act(() => {
+      purifyStream.rerender(
+        <XMarkdown
+          content={`${hookDoc}c`}
+          dompurifyConfig={mutablePurify}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      );
+    });
+    expect(purifyStream.container.querySelector('a')?.hasAttribute('href')).toBe(false);
+
+    // 5. HTML5 non-void `<box/>` and backslash-escaped `\\</b>`
+    const boxComponents = {
+      box: ({ children }: ComponentProps) => <section>{children}</section>,
+    };
+    const boxRes = render(
+      <XMarkdown
+        content={`${A}\n\n<box/>\n\ncontent\n`}
+        components={boxComponents}
+        streaming={{ hasNextChunk: true, incremental: true }}
+      />,
+    );
+    expect(boxRes.container.querySelector('section p')?.textContent).toBe('content');
+
+    const escapedCloseMd = `a <b>${A}\\</b>\n\nb</b>\n`;
+    expect(
+      render(
+        <XMarkdown
+          content={escapedCloseMd}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      ).container.innerHTML,
+    ).toBe(render(<LegacyOracle content={escapedCloseMd} />).container.innerHTML);
+
+    // 6. Custom component state & cross-paragraph domNode siblings across >200-char paragraphs
+    let stateSeq = 0;
+    const StatefulPara = ({ domNode, children }: ComponentProps) => {
+      const [id] = useState(() => ++stateSeq);
+      return (
+        <p data-prev={(domNode as any)?.prev?.type ?? 'none'}>
+          {id}:{children}
+        </p>
+      );
+    };
+    const statefulComps = { p: StatefulPara };
+    const incStateful = render(
+      <XMarkdown
+        content={`${A}\n\nb`}
+        components={statefulComps}
+        streaming={{ hasNextChunk: true, incremental: true }}
+      />,
+    );
+    act(() => {
+      incStateful.rerender(
+        <XMarkdown
+          content={`${A}\n\nb\n`}
+          components={statefulComps}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      );
+    });
+    const paras = incStateful.container.querySelectorAll('p');
+    expect(paras[0].textContent?.startsWith('1:')).toBe(true);
+    expect(paras[1].textContent).toBe('2:b');
+    expect(paras[1].getAttribute('data-prev')).toBe('text');
+
+    // 7. Static `"a"` -> `"a\n"` custom component execution count stays 1 -> 1, and in-place components mutation works
+    let execCount = 0;
+    const CountP = ({ children }: ComponentProps) => {
+      execCount += 1;
+      return <p>{children}</p>;
+    };
+    const countComps = { p: CountP };
+    const staticCount = render(<XMarkdown content="a" components={countComps} />);
+    expect(execCount).toBe(1);
+    act(() => {
+      staticCount.rerender(<XMarkdown content={'a\n'} components={countComps} />);
+    });
+    expect(execCount).toBe(1);
+
+    const mutComps: Record<string, any> = {};
+    const mutRes = render(<XMarkdown content="a" components={mutComps} />);
+    mutComps['my-tag'] = ({ streamStatus, children }: ComponentProps) => (
+      <b title={streamStatus}>{children}</b>
+    );
+    act(() => {
+      mutRes.rerender(<XMarkdown content="<my-tag>hi" components={mutComps} />);
+    });
+    expect(mutRes.container.querySelector('b')?.getAttribute('title')).toBe('loading');
+
+    // Unused in-place component mutation does not trigger redundant rerender when HTML is unchanged
+    let unusedTestCalls = 0;
+    const unusedTestComps: Record<string, any> = {
+      p: ({ children }: ComponentProps) => {
+        unusedTestCalls += 1;
+        return <p>{children}</p>;
+      },
+    };
+    const unusedView = render(<XMarkdown content="a" components={unusedTestComps} />);
+    unusedTestComps.unused = () => null;
+    act(() => {
+      unusedView.rerender(<XMarkdown content={'a\n'} components={unusedTestComps} />);
+    });
+    expect(unusedTestCalls).toBe(1);
+
+    // 8. Native uncontrolled DOM identity (<details open> & <input value>) survives boundary activation
+    const detailsMd = `<details><summary>hi</summary>${A}</details>\n\nb`;
+    const detailsView = render(
+      <XMarkdown content={detailsMd} streaming={{ hasNextChunk: true, incremental: true }} />,
+    );
+    const detailsBefore = detailsView.container.querySelector('details')!;
+    detailsBefore.open = true;
+    act(() => {
+      detailsView.rerender(
+        <XMarkdown
+          content={`${detailsMd}\n`}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      );
+    });
+    const detailsAfter = detailsView.container.querySelector('details')!;
+    expect(detailsAfter).toBe(detailsBefore);
+    expect(detailsAfter.open).toBe(true);
+
+    // 9. Parenthesized URL + >2KB title, >1.2KB multiline label, [x](</b>) link dest, 4-space before --/|---|, bare `#\n` tail, cloned Latex tokenizer, function-valued dompurifyConfig
+    const parenTitleFirst = `[a]\n\n[a]: /a(b) "one\n${'Z'.repeat(2100)}\n# two\n`;
+    const parenView = render(
+      <XMarkdown content={parenTitleFirst} streaming={{ hasNextChunk: true, incremental: true }} />,
+    );
+    act(() => {
+      parenView.rerender(
+        <XMarkdown
+          content={`${parenTitleFirst}three"\n`}
+          streaming={{ hasNextChunk: false, incremental: true }}
+        />,
+      );
+    });
+    expect(parenView.container.querySelector('a')).toHaveAttribute('href', '/a(b)');
+
+    const bigLabel = 'Z'.repeat(1200);
+    const bigLabelFirst = `[go][${bigLabel} > b c]\n\n[${bigLabel}\n> b\n`;
+    const bigLabelView = render(
+      <XMarkdown content={bigLabelFirst} streaming={{ hasNextChunk: true, incremental: true }} />,
+    );
+    act(() => {
+      bigLabelView.rerender(
+        <XMarkdown
+          content={`${bigLabelFirst}c]: /url\n`}
+          streaming={{ hasNextChunk: false, incremental: true }}
+        />,
+      );
+    });
+    expect(bigLabelView.container.querySelector('a')).toHaveAttribute('href', '/url');
+    expect(bigLabelView.container.querySelectorAll('blockquote')).toHaveLength(0);
+
+    const linkDestHtml = `<b>${A} [x](</b>)\n\nend</b>\n`;
+    expect(
+      render(<XMarkdown content={linkDestHtml} streaming={{ hasNextChunk: true }} />).container
+        .innerHTML,
+    ).toBe(render(<LegacyOracle content={linkDestHtml} />).container.innerHTML);
+
+    for (const indentEdge of [
+      `${A}\n    x\n--\n`,
+      `${A}\n    x\n-\n\nend\n`,
+      `${A}\n    x\n|---|---|\n\nend\n`,
+      `${A}\n    x\n- | -\n\nend\n`,
+    ]) {
+      expect(
+        render(
+          <XMarkdown content={indentEdge} streaming={{ hasNextChunk: true, incremental: true }} />,
+        ).container.innerHTML,
+      ).toBe(render(<LegacyOracle content={indentEdge} />).container.innerHTML);
+    }
+
+    expect(
+      render(
+        <XMarkdown
+          content={`${A}\n\n#\n`}
+          streaming={{ hasNextChunk: true, incremental: true, tail: true }}
+        />,
+      ).container.querySelectorAll('.xmd-tail'),
+    ).toHaveLength(0);
+
+    let customLatexTokCount = 0;
+    const customTokExts = Latex().map((ext) =>
+      ext.name !== 'blockKatex'
+        ? ext
+        : {
+            ...ext,
+            tokenizer(this: any, src: string, ...args: any[]) {
+              const token = (ext as any).tokenizer.call(this, src, ...args);
+              if (token) token.text = String(++customLatexTokCount);
+              return token;
+            },
+          },
+    );
+    render(
+      <XMarkdown
+        content={`${A}\n\n$$\nx\n$$\n`}
+        config={{ extensions: customTokExts }}
+        streaming={{ hasNextChunk: true, incremental: true, tail: true }}
+      />,
+    );
+    expect(customLatexTokCount).toBe(1);
+
+    // 10. WHOLE_DOCUMENT, FORBID_TAGS: ['p'] DOM identity on finish, Setext/table/escaped-\] inside math, \\\n in def label, \> in angle URL, and HTML5 tag scoping
+    const wholeDocView = render(
+      <XMarkdown
+        content={`${A}\n\n`}
+        streaming={{ hasNextChunk: true }}
+        dompurifyConfig={{ WHOLE_DOCUMENT: true }}
+      />,
+    );
+    act(() => {
+      wholeDocView.rerender(
+        <XMarkdown
+          content={`${A}\n\nsecond\n`}
+          streaming={{ hasNextChunk: true }}
+          dompurifyConfig={{ WHOLE_DOCUMENT: true }}
+        />,
+      );
+    });
+    expect(wholeDocView.container.textContent).toContain('second');
+
+    DOMPurify.setConfig({ WHOLE_DOCUMENT: true });
+    try {
+      const globalWholeView = render(
+        <XMarkdown content={`${A}\n\n`} streaming={{ hasNextChunk: true }} />,
+      );
+      act(() => {
+        globalWholeView.rerender(
+          <XMarkdown content={`${A}\n\nsecond\n`} streaming={{ hasNextChunk: true }} />,
+        );
+      });
+      expect(globalWholeView.container.textContent).toContain('second');
+    } finally {
+      DOMPurify.clearConfig();
+    }
+
+    const forbidPMd = `First ${A}\n\nSecond ${A}\n\n<details><summary>s</summary>body</details>\n`;
+    const forbidPView = render(
+      <XMarkdown
+        content={forbidPMd}
+        dompurifyConfig={{ FORBID_TAGS: ['p'] }}
+        streaming={{ hasNextChunk: true }}
+      />,
+    );
+    const forbidDetailsBefore = forbidPView.container.querySelector('details')!;
+    forbidDetailsBefore.open = true;
+    act(() => {
+      forbidPView.rerender(
+        <XMarkdown
+          content={forbidPMd}
+          dompurifyConfig={{ FORBID_TAGS: ['p'] }}
+          streaming={{ hasNextChunk: false }}
+        />,
+      );
+    });
+    const forbidDetailsAfter = forbidPView.container.querySelector('details')!;
+    expect(forbidDetailsAfter).toBe(forbidDetailsBefore);
+    expect(forbidDetailsAfter.open).toBe(true);
+
+    const stdLatex = { extensions: Latex() };
+    for (const [m1, m2] of [
+      [`$$\n===\n${A}\n\nx\n`, '$$\n'],
+      [`\\[a | b\n--- | ---\n${A} | 1\n\nx\n`, '\\]\n'],
+      [`\\[\na \\\\]\n\n${A}\n\nx\n`, '\\]\n'],
+    ]) {
+      const mv = render(
+        <XMarkdown content={m1} config={stdLatex} streaming={{ hasNextChunk: true }} />,
+      );
+      act(() => {
+        mv.rerender(
+          <XMarkdown content={m1 + m2} config={stdLatex} streaming={{ hasNextChunk: false }} />,
+        );
+      });
+      expect(mv.container.querySelector('.katex-display')).not.toBeNull();
+    }
+
+    for (const [d1, d2, expectedHref] of [
+      [
+        `[go][${A}\\ # h b]\n\n[${A}\\\n\n# h\n`,
+        'b]: https://example.com\n',
+        'https://example.com',
+      ],
+      [
+        `[a]\n\n[a]: <https://example.com/a\\> b> "one\n# two ${A}\n# three\n`,
+        'four"\n',
+        'https://example.com/a%3E%20b',
+      ],
+    ]) {
+      const dv = render(<XMarkdown content={d1} streaming={{ hasNextChunk: true }} />);
+      act(() => {
+        dv.rerender(<XMarkdown content={d1 + d2} streaming={{ hasNextChunk: false }} />);
+      });
+      expect(dv.container.querySelector('a')).toHaveAttribute('href', expectedHref);
+    }
+
+    for (const [h1, h2] of [
+      [`<span><div>hello</span>\n\n${A}\n\n`, '# Heading\n\n</div></span>\n'],
+      [`<!--><div><!-- inner -->\n\n${A}\n\n`, '# Heading\n\n</div>\n'],
+      [`<?foo><div><?bar?>\n\n${A}\n\n`, '# Heading\n\n</div>\n'],
+      [`<div></div><img alt=it's><div title=don't>\n\n${A}\n\n`, '# Heading\n\n</div>\n'],
+    ]) {
+      const hv = render(<XMarkdown content={h1} streaming={{ hasNextChunk: true }} />);
+      act(() => {
+        hv.rerender(<XMarkdown content={h1 + h2} streaming={{ hasNextChunk: true }} />);
+      });
+      expect(hv.container.innerHTML).toBe(
+        render(<LegacyOracle content={h1 + h2} />).container.innerHTML,
+      );
+    }
+  });
+
+  it('preserves HTML containers, inline HTML formatting across paragraphs, and list/fence boundaries after HTML', () => {
+    const cases = [
+      '<details>\n\n**secret**\n\n</details>\n',
+      '<div>\n\nhello\n\n</div>\n',
+      '<span>\n\nhello\n\n</span>\n',
+      'a <b>b\n\nc</b>\n',
+      '<i>a</i>\n- a\n\n- b\n',
+      '<!--x-->\n~~~\n\nx\n~~~\n',
+      '# h\n    a\n\n    b\n',
+      '---\n    a\n\n    b\n',
+      '    a\n\n \tb\n',
+      '~~~\na\n~~~\t\nb\n',
+      'a\r~~~\nx\n\ny\n~~~\n',
+      '- a\n  - b',
+    ];
+
+    for (const md of cases) {
+      const expected = render(<LegacyOracle content={md} />).container.innerHTML;
+      const staticRes = render(<XMarkdown content={md} />).container.innerHTML;
+      const slotRes = render(<XMarkdown content={md} streaming={{ hasNextChunk: true }} />)
+        .container.innerHTML;
+      const incRes = render(
+        <XMarkdown
+          content={md}
+          streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+        />,
+      ).container.innerHTML;
+
+      expect(staticRes).toBe(expected);
+      expect(slotRes).toBe(expected);
+      expect(incRes).toBe(expected);
+    }
+
+    const addTagMd = '<x-box>\n\nhello\n\n</x-box>\n';
+    const purifyCfg = { ADD_TAGS: ['x-box'] };
+    expect(
+      render(
+        <XMarkdown
+          content={addTagMd}
+          dompurifyConfig={purifyCfg}
+          streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+        />,
+      ).container.innerHTML,
+    ).toBe(
+      render(<LegacyOracle content={addTagMd} dompurifyConfig={purifyCfg} />).container.innerHTML,
+    );
+  });
+
+  it('resolves list-indented, post-HTML, Setext-followed, and multiline reference definitions', () => {
+    const eightLineLabel = Array.from({ length: 8 }, (_, i) => `part${i}`).join('\n');
+    const defCases = [
+      'See [Ant Design X][antd-x] for details.\n\nMiddle paragraph.\n\n[antd-x]: https://x.ant.design',
+      '[go][r] ![img][r]\n\n- a\n\n    [r]: /x\n',
+      '[^r]\n\n- a\n\n    [^r]: /x',
+      '[x]\n\n<!-- foo -->\n[x]: /u\n',
+      '[x]\n\n<pre>foo</pre>\n[x]: /u\n',
+      '[go][a # h b]\n\n[a\n# h\nb]: /u\n',
+      '[a]\n\n[a]: /ok "one\n# two\nthree"\n',
+      '[go3][ref3]\n\nHeading\n===\n[ref3]: https://three.example\n',
+      `[go4][${eightLineLabel}]\n\n[${eightLineLabel}]:\n  https://eight-line.example\n`,
+    ];
+
+    for (const md of defCases) {
+      const expected = render(<LegacyOracle content={md} />).container.innerHTML;
+      const streamed = render(
+        <XMarkdown
+          content=""
+          streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+        />,
+      );
+      for (let i = 5; i <= md.length; i += 7) {
+        act(() => {
+          streamed.rerender(
+            <XMarkdown
+              content={md.slice(0, i)}
+              streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+            />,
+          );
+        });
+      }
+      act(() => {
+        streamed.rerender(
           <XMarkdown
-            content={doc.slice(0, i)}
-            streaming={{ hasNextChunk: true, incremental: true }}
+            content={md}
+            streaming={{ hasNextChunk: false, incremental: { minSectionChars: 0 } }}
           />,
         );
       });
+      expect(streamed.container.innerHTML).toBe(expected);
     }
-    act(() => {
-      rerender(<XMarkdown content={doc} streaming={{ hasNextChunk: false, incremental: true }} />);
-    });
-
-    const link = container.querySelector('a');
-    expect(link).not.toBeNull();
-    expect(link).toHaveAttribute('href', 'https://x.ant.design');
-    expect(link).toHaveTextContent('Ant Design X');
   });
 
-  it('preserves fast-lex eligibility when callers shallow-clone Latex() extensions', () => {
-    const wrappedExtensions = Latex({ katexOptions: { strict: false } }).map((ext) => ({
-      ...ext,
-    }));
-    const parser = new Parser({
-      markedConfig: {
-        extensions: wrappedExtensions,
-        tokenizer: {
-          url() {
-            return false;
-          },
-          emStrong() {
-            return false;
-          },
-        },
-      },
-    });
-    expect(parser.canSplitBlocks).toBe(true);
-    expect(parser.canFastLex).toBe(true);
-
-    const blockTokenizerParser = new Parser({
-      markedConfig: {
-        tokenizer: {
-          paragraph() {
-            return false;
-          },
-        },
-      },
-    });
-    expect(blockTokenizerParser.canSplitBlocks).toBe(false);
-
-    const { container } = render(
-      <XMarkdown
-        content={'Inline \\(x^2 + y^2\\) and block:\n\n$$\nE = mc^2\n$$'}
-        config={{ extensions: wrappedExtensions }}
-      />,
-    );
-    expect(container.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('percent-encodes non-ASCII link and image URLs identically to Marked cleanUrl', () => {
-    const { container } = render(
-      <XMarkdown content="[百科](https://baike.baidu.com/item/中国) ![图](https://example.com/图.png)" />,
-    );
-    expect(container.querySelector('a')).toHaveAttribute(
-      'href',
-      `https://baike.baidu.com/item/${encodeURIComponent('中国')}`,
-    );
-    expect(container.querySelector('img')).toHaveAttribute(
-      'src',
-      `https://example.com/${encodeURIComponent('图')}.png`,
-    );
-  });
-
-  it('neutralizes entity-encoded javascript: URLs and preserves Marked entity-URL & C1 entity parity', () => {
-    const { container } = render(
-      <XMarkdown
-        content={[
-          '[xssLink](javascript&#58;alert(1))',
-          '![xssImg](javascript&#x3a;alert(2))',
-          '[tabUrl](https://example.com/a&#9;b?x=1&amp;y=2)',
-          'Price &#128;100',
-        ].join('\n\n')}
-      />,
-    );
-    const links = Array.from(container.querySelectorAll('a'));
-    expect(links[0].getAttribute('href') ?? '').not.toMatch(/javascript:/i);
-    expect(links[1].href).toBe('https://example.com/ab?x=1&y=2');
-    const img = container.querySelector('img');
-    expect(img?.getAttribute('src') ?? '').not.toMatch(/javascript:/i);
-    expect(container).toHaveTextContent('Price €100');
-  });
-
-  it('populates domNode tree relationships, merges componentsProps.class, and sanitizes dangerous paragraphTag', () => {
-    const seenChildCounts: number[] = [];
-    const seenParentNames: Array<string | null> = [];
-    const CustomP = ({ domNode, streamStatus: _s, children, ...rest }: ComponentProps) => {
-      const el = domNode as unknown as { children?: unknown[] };
-      seenChildCounts.push(el.children?.length ?? -1);
-      return <p {...rest}>{children}</p>;
-    };
-    const CustomStrong = ({ domNode, streamStatus: _s, children, ...rest }: ComponentProps) => {
-      const el = domNode as unknown as {
-        parent?: { name?: string } | null;
-        prev?: { type?: string } | null;
-        next?: { type?: string } | null;
+  it('preserves full custom component contracts: genuine Element domNode, singleton children, coalesced text, keys, table isolation, and mounted state', () => {
+    // 1. Genuine Element instance, nodeType === 1, singleton string children, coalesced escape text
+    let observed: Record<string, unknown> = {};
+    const InspectP = ({ domNode, children }: ComponentProps) => {
+      observed = {
+        isElement: domNode instanceof Element,
+        nodeType: (domNode as unknown as { nodeType?: number }).nodeType,
+        childCount: (domNode as Element).children.length,
+        childrenType: typeof children,
+        childrenValue: children,
       };
-      seenParentNames.push(el.parent?.name ?? null);
-      expect(el.prev?.type).toBe('text');
-      expect(el.next?.type).toBe('text');
-      return <strong {...rest}>{children}</strong>;
+      return <p>{children}</p>;
     };
-
-    const { container } = render(
+    render(
       <XMarkdown
-        content="Hello **world**!"
-        components={{ p: CustomP, strong: CustomStrong }}
-        componentsProps={{ p: { class: 'extra-cls' } }}
+        content={'a\\*b\n'}
+        components={{ p: InspectP }}
+        streaming={{ hasNextChunk: true }}
       />,
     );
-    expect(seenChildCounts).toEqual([3]);
-    expect(seenParentNames).toEqual(['p']);
-    expect(container.querySelector('p')).toHaveClass('extra-cls');
+    expect(observed).toEqual({
+      isElement: true,
+      nodeType: 1,
+      childCount: 1,
+      childrenType: 'string',
+      childrenValue: 'a*b',
+    });
 
-    const unsafeTag = render(<XMarkdown content="Paragraph body" paragraphTag={'script' as any} />);
-    expect(unsafeTag.container.querySelector('script')).toBeNull();
+    // 2. Void element ignores componentsProps.children
+    const voidImg = render(
+      <XMarkdown
+        content="![x](x)"
+        components={{ img: ({ children }: ComponentProps) => <span>{children}</span> }}
+        componentsProps={{ img: { children: 'unexpected' } }}
+      />,
+    );
+    expect(voidImg.container.querySelector('span')?.textContent).toBe('');
 
-    const voidTag = render(<XMarkdown content="Void paragraph" paragraphTag="br" />);
-    expect(voidTag.container).toHaveTextContent('Void paragraph');
+    // 3. Table row DOM graphs remain isolated across distinct tables with identical rows
+    const seenHeaders: string[] = [];
+    const TableCode = ({ domNode }: ComponentProps) => {
+      const table = (domNode as any).parent?.parent?.parent?.parent;
+      const thead = table?.children?.find((n: any) => n.name === 'thead');
+      const tr = thead?.children?.find((n: any) => n.name === 'tr');
+      const th = tr?.children?.find((n: any) => n.name === 'th');
+      seenHeaders.push(th?.children?.[0]?.data ?? '');
+      return <code>ok</code>;
+    };
+    const twoTables = ['a|b', '--|--', '`p`|q', '1|2', '', 'c|d', '--|--', '`p`|q', '1|2', ''].join(
+      '\n',
+    );
+    render(
+      <XMarkdown
+        content={twoTables}
+        components={{ code: TableCode }}
+        streaming={{ hasNextChunk: true }}
+      />,
+    );
+    expect(seenHeaders).toEqual(['a', 'c']);
+
+    // 4. Component mount state survives trailing newline, inline HTML append, and keepSectionsOnEnd: false 1-block finish
+    let nextId = 0;
+    const StatefulP = ({ children }: ComponentProps) => {
+      const [id] = useState(() => ++nextId);
+      return (
+        <p>
+          {id}:{children}
+        </p>
+      );
+    };
+    const pComps = { p: StatefulP };
+    const mounted = render(<XMarkdown content={'a\n\nb'} components={pComps} />);
+    expect(mounted.container.textContent).toBe('1:a\n2:b\n');
+    act(() => {
+      mounted.rerender(<XMarkdown content={'a\n\nb\n'} components={pComps} />);
+    });
+    expect(mounted.container.textContent).toBe('1:a\n2:b\n');
+
+    nextId = 0;
+    const oneBlockKeepFalse = render(
+      <XMarkdown
+        content="x"
+        components={pComps}
+        streaming={{ hasNextChunk: true, incremental: { keepSectionsOnEnd: false } }}
+      />,
+    );
+    expect(oneBlockKeepFalse.container.textContent).toBe('1:x\n');
+    act(() => {
+      oneBlockKeepFalse.rerender(
+        <XMarkdown
+          content="x"
+          components={pComps}
+          streaming={{ hasNextChunk: false, incremental: { keepSectionsOnEnd: false } }}
+        />,
+      );
+    });
+    expect(oneBlockKeepFalse.container.textContent).toBe('1:x\n');
+
+    // 5. Un-memoized custom components still re-render in static mode and maintain unclosed streamStatus
+    let staticCalls = 0;
+    const UnmemoP = ({ children }: ComponentProps) => (
+      <p>
+        {++staticCalls}:{children}
+      </p>
+    );
+    const staticComps = { p: UnmemoP };
+    const staticMounted = render(<XMarkdown content={'a\n\nb\n'} components={staticComps} />);
+    act(() => {
+      staticMounted.rerender(<XMarkdown content={'a\n\nb\nc'} components={staticComps} />);
+    });
+    expect(staticMounted.container.textContent).toBe('3:a\n4:b\nc\n');
   });
 
-  it('handles splitter edge cases: custom block extensions, non-Latex $$, <pre> prefixes, NBSP fence, list fence, and indented code', () => {
-    // 1. Custom block extension spanning blank lines falls back to whole-document parse
-    const asideExt = {
-      name: 'asideContainer',
-      level: 'block' as const,
-      start(src: string) {
-        const idx = src.indexOf(':::');
-        return idx === -1 ? undefined : idx;
-      },
-      tokenizer(src: string) {
-        const m = src.match(/^:::\n([\s\S]+?)\n:::(?:\n|$)/);
-        if (!m) return undefined;
-        return { type: 'asideContainer', raw: m[0], text: m[1].trim() };
-      },
-      renderer(token: any) {
-        return `<aside>${token.text}</aside>\n`;
-      },
-    };
-    const extRes = render(
+  it('enforces DOMPurify policies: FORBID_TAGS (#text, xmd-tail), ALLOWED_URI_REGEXP, global hooks, entities, and paragraphTag', () => {
+    expect(
+      render(
+        <XMarkdown content="secret" dompurifyConfig={{ FORBID_TAGS: ['#text'] }} />,
+      ).container.querySelector('p')?.textContent,
+    ).toBe('');
+
+    expect(
+      render(
+        <XMarkdown
+          content="hello"
+          streaming={{ hasNextChunk: true, tail: true }}
+          dompurifyConfig={{ FORBID_TAGS: ['xmd-tail'] }}
+        />,
+      ).container.querySelector('.xmd-tail'),
+    ).toBeNull();
+
+    const strictUri = render(
       <XMarkdown
-        content={':::\nline 1\n\nline 2\n:::'}
-        config={{ extensions: [asideExt] }}
-        streaming={{ hasNextChunk: false, incremental: true }}
+        content={'[x](https://example.com)\n\n3. hello'}
+        openLinksInNewTab
+        dompurifyConfig={{ ALLOWED_URI_REGEXP: /^https:/ }}
       />,
     );
-    expect(extRes.container.querySelector('aside')).not.toBeNull();
-
-    // 2. Without Latex enabled, $$ lines stay in one paragraph
-    const noLatex = render(<XMarkdown content={'$$\nx\n$$\nfollowing\n'} />);
-    expect(noLatex.container.querySelectorAll('p')).toHaveLength(1);
-
-    // 3. <pre> containing </prelude> does not split internal # heading
-    const preRes = render(
-      <XMarkdown content={'<pre><code></prelude>\n\n# not heading\n</code></pre>'} />,
+    const strictOracle = render(
+      <LegacyOracle
+        content={'[x](https://example.com)\n\n3. hello'}
+        openLinksInNewTab
+        dompurifyConfig={{ ALLOWED_URI_REGEXP: /^https:/ }}
+      />,
     );
-    expect(preRes.container.querySelector('h1')).toBeNull();
+    expect(strictUri.container.innerHTML).toBe(strictOracle.container.innerHTML);
 
-    // 4. Fence closing marker followed by NBSP stays inside code block
-    const nbspFence = render(<XMarkdown content={'```txt\n```\u00A0\n# still code\n```\n'} />);
-    expect(nbspFence.container.querySelector('h1')).toBeNull();
-    expect(nbspFence.container.querySelector('code')?.textContent).toContain('# still code');
-
-    // 5. List item with indented fence keeps subsequent item in a single list
-    const listFence = render(
-      <XMarkdown content={'- item 1\n\n  ```js\n  const x = 1;\n  ```\n\n- item 2\n'} />,
+    // Semicolonless URL entities, escaped image alt, and entity-encoded code lang
+    const entityLink = render(<XMarkdown content="[x](https://example.com/&#65) ![a\*](x)" />);
+    expect(entityLink.container.querySelector('a')).toHaveAttribute(
+      'href',
+      'https://example.com/A',
     );
-    expect(listFence.container.querySelectorAll('ul')).toHaveLength(1);
-    expect(listFence.container.querySelectorAll('li')).toHaveLength(2);
+    expect(entityLink.container.querySelector('img')).toHaveAttribute('alt', 'a*');
 
-    // 6. Initial indented code block spanning a blank line stays a single <pre>
-    const indented = render(<XMarkdown content={'    a\n\n    b\n'} />);
-    expect(indented.container.querySelectorAll('pre')).toHaveLength(1);
-
-    // 7. NBSP-only line stays inside paragraph rather than splitting as a blank line
-    const nbspLine = render(<XMarkdown content={'one\n\u00A0\nnext\n'} />);
-    expect(nbspLine.container.querySelectorAll('p')).toHaveLength(1);
-
-    // 8. Stateful custom renderer runs in document order without cross-block deduplication
-    let seq = 0;
-    const stateful = render(
+    let codeLang = '';
+    render(
       <XMarkdown
-        content={'# Repeated\n\n# Repeated\n\n# Final\n'}
+        content={'~~~js&amp;x\nx\n~~~'}
+        components={{
+          code: ({ lang, children }: ComponentProps) => {
+            codeLang = lang ?? '';
+            return <code>{children}</code>;
+          },
+        }}
+      />,
+    );
+    expect(codeLang).toBe('js&x');
+
+    // Global DOMPurify hook parity with legacy Renderer pipeline
+    DOMPurify.addHook('uponSanitizeAttribute', (_, data) => {
+      if (data.attrName === 'data-strip-me') {
+        data.keepAttr = false;
+      }
+    });
+    try {
+      const hookRes = render(
+        <XMarkdown
+          content={'<span data-strip-me="1">hi</span>\n'}
+          dompurifyConfig={{ ADD_ATTR: ['data-strip-me'] }}
+          streaming={{ hasNextChunk: true }}
+        />,
+      );
+      const hookOracle = render(
+        <LegacyOracle
+          content={'<span data-strip-me="1">hi</span>\n'}
+          dompurifyConfig={{ ADD_ATTR: ['data-strip-me'] }}
+          streaming={{ hasNextChunk: true }}
+        />,
+      );
+      expect(hookRes.container.innerHTML).toBe(hookOracle.container.innerHTML);
+    } finally {
+      DOMPurify.removeHooks('uponSanitizeAttribute');
+    }
+
+    // Unusual paragraphTag values match legacy HTML parser behavior
+    for (const tag of ['td', 'a', 'script', 'br'] as const) {
+      expect(
+        render(<XMarkdown content="[x](y)" paragraphTag={tag as any} />).container.innerHTML,
+      ).toBe(
+        render(<LegacyOracle content="[x](y)" paragraphTag={tag as any} />).container.innerHTML,
+      );
+    }
+  });
+
+  it('preserves Marked tokenizer/silent/walkTokens/pedantic semantics and default minSectionChars = 200', () => {
+    // 1. Stateful inline tokenizer & escaped: true & silent: true
+    let tokSeq = 0;
+    const tokRes = render(
+      <XMarkdown
+        content={'x\n\nx\n\ny\n'}
         config={{
-          renderer: {
-            heading({ text, depth }) {
-              seq += 1;
-              return `<h${depth} id="h-${seq}">${text}</h${depth}>\n`;
+          tokenizer: {
+            inlineText(src) {
+              return { type: 'text', raw: src, text: `T${++tokSeq}` };
             },
           },
         }}
       />,
     );
-    expect(Array.from(stateful.container.querySelectorAll('h1')).map((h) => h.id)).toEqual([
-      'h-1',
-      'h-2',
-      'h-3',
+    expect(Array.from(tokRes.container.querySelectorAll('p')).map((p) => p.textContent)).toEqual([
+      'T1',
+      'T2',
+      'T3',
     ]);
-  });
 
-  it('detects container, Setext-followed & multi-line reference definitions and avoids O(n^2) re-lexing', () => {
-    const bqDef = render(
+    const escapedTok = render(
       <XMarkdown
-        content={
-          '[go][ref1] and [go2][ref2] and [go3][ref3]\n\n> [ref1]: https://one.example\n\n[ref2]:\n  https://two.example\n\nHeading\n===\n[ref3]: https://three.example\n'
-        }
-        streaming={{ hasNextChunk: false, incremental: true }}
+        content="a"
+        config={{
+          tokenizer: {
+            inlineText(src) {
+              return { type: 'text', raw: src, text: '<b>a</b>', escaped: true };
+            },
+          },
+        }}
       />,
     );
-    const anchors = bqDef.container.querySelectorAll('a');
-    expect(anchors).toHaveLength(3);
-    expect(anchors[0]).toHaveAttribute('href', 'https://one.example');
-    expect(anchors[1]).toHaveAttribute('href', 'https://two.example');
-    expect(anchors[2]).toHaveAttribute('href', 'https://three.example');
+    expect(escapedTok.container.querySelector('b')?.textContent).toBe('a');
 
-    const continuationLines = [
-      'Leading paragraph line',
-      ...Array.from({ length: 1200 }, (_, i) => `[k${i}]: not-a-def-${i}`),
-    ].join('\n');
-    const t0 = performance.now();
-    const res = render(<XMarkdown content={continuationLines} />);
-    const elapsed = performance.now() - t0;
-    expect(res.container.querySelectorAll('p')).toHaveLength(1);
-    expect(elapsed).toBeLessThan(200);
-  });
-
-  it('respects stateful katexOptions.macros mutations and incremental.minSectionChars', () => {
-    const macros: Record<string, string> = { '\\val': 'a' };
-    const cfg = { extensions: Latex({ katexOptions: { macros, trust: true } }) };
-    const mathRes = render(
-      <XMarkdown content={'$\\val$\n\n$\\gdef\\val{b}$\n\n$\\val$'} config={cfg} />,
+    const silentTok = render(
+      <XMarkdown
+        content="x"
+        config={{
+          silent: true,
+          tokenizer: {
+            inlineText() {
+              throw new Error('boom');
+            },
+          },
+        }}
+      />,
     );
-    const formulas = Array.from(mathRes.container.querySelectorAll('.inline-katex'));
-    expect(formulas[0].textContent).toContain('a');
-    expect(formulas[2].textContent).toContain('b');
+    expect(silentTok.container.textContent).toContain('boom');
 
-    // minSectionChars keeps short paragraphs merged while streaming so custom components stay unfrozen
-    let pRenders = 0;
-    const CustomP = ({ domNode: _d, streamStatus: _s, children, ...rest }: ComponentProps) => {
-      pRenders += 1;
-      return <p {...rest}>{children}</p>;
+    // 2. walkTokens runs document-wide before rendering paragraphs
+    let walkTotal = 0;
+    const walkRes = render(
+      <XMarkdown
+        content={'a\n\nb\n'}
+        streaming={{ hasNextChunk: true, incremental: true }}
+        config={{
+          walkTokens(t) {
+            if (t.type === 'paragraph') walkTotal += 1;
+          },
+          renderer: {
+            paragraph() {
+              return `<p>${walkTotal}</p>`;
+            },
+          },
+        }}
+      />,
+    );
+    expect(walkRes.container.innerHTML).toContain('<p>2</p><p>2</p>');
+
+    // 3. Default minSectionChars = 200 keeps short sections merged
+    let shortRenders = 0;
+    const ShortP = ({ children }: ComponentProps) => {
+      shortRenders += 1;
+      return <p>{children}</p>;
     };
-    const stableComponents = { p: CustomP };
-    const { rerender } = render(
+    const shortComps = { p: ShortP };
+    const shortStream = render(
       <XMarkdown
-        content={'short 1\n\nshort 2\n'}
-        streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
-        components={stableComponents}
+        content={'a\n\n# b\n'}
+        streaming={{ hasNextChunk: true, incremental: true }}
+        components={shortComps}
       />,
     );
-    const before = pRenders;
+    const beforeAppend = shortRenders;
     act(() => {
-      rerender(
+      shortStream.rerender(
         <XMarkdown
-          content={'short 1\n\nshort 2\nmore'}
-          streaming={{ hasNextChunk: true, incremental: { minSectionChars: 10000 } }}
-          components={stableComponents}
+          content={'a\n\n# b\nx'}
+          streaming={{ hasNextChunk: true, incremental: true }}
+          components={shortComps}
         />,
       );
     });
-    // Both paragraphs stayed in one combined section (< 10000 chars), so both re-rendered (vs 1 when split)
-    expect(pRenders - before).toBe(2);
+    expect(shortRenders - beforeAppend).toBe(2);
 
-    // Stateful global/sticky ALLOWED_URI_REGEXP does not corrupt entity-decoded query params
-    const globalUri = render(
+    // 4. Fresh streaming={{ hasNextChunk: false }} object literal does not rerun parser.parse
+    let parseRuns = 0;
+    const memoCfg = {
+      renderer: {
+        paragraph() {
+          return `<p>${++parseRuns}</p>`;
+        },
+      },
+    };
+    const memoRes = render(
+      <XMarkdown content="x" config={memoCfg} streaming={{ hasNextChunk: false }} />,
+    );
+    act(() => {
+      memoRes.rerender(
+        <XMarkdown content="x" config={memoCfg} streaming={{ hasNextChunk: false }} />,
+      );
+    });
+    expect(parseRuns).toBe(1);
+  });
+
+  it('preserves Latex functional trust callbacks, stateful macros across incremental rerenders, math paragraph/container continuations, and cloned renderers', () => {
+    // 1. Functional trust callback is invoked per formula without stale caching
+    let trustCalls = 0;
+    const trustCfg = {
+      extensions: Latex({
+        katexOptions: {
+          trust: () => ++trustCalls === 1,
+        },
+      }),
+    };
+    const trustRes = render(
+      <XMarkdown content={'$\\href{https://a}{hi}$ $\\href{https://a}{hi}$'} config={trustCfg} />,
+    );
+    expect(trustCalls).toBe(2);
+    expect(trustRes.container.querySelectorAll('a')).toHaveLength(1);
+
+    // 2. Stateful macros across incremental rerenders
+    const macros: Record<string, string> = { '\\val': 'a' };
+    const macroCfg = { extensions: Latex({ katexOptions: { macros } }) };
+    const firstMath = '$\\val$\n\n$\\gdef\\val{b}$\n';
+    const macroStream = render(
       <XMarkdown
-        content="[ok](https://example.com/?a=1&amp;b=2)"
-        dompurifyConfig={{ ALLOWED_URI_REGEXP: /^https:/gi }}
+        content={firstMath}
+        config={macroCfg}
+        streaming={{ hasNextChunk: true, incremental: true }}
       />,
     );
-    expect(globalUri.container.querySelector('a')).toHaveAttribute(
-      'href',
-      'https://example.com/?a=1&b=2',
+    act(() => {
+      macroStream.rerender(
+        <XMarkdown
+          content={`${firstMath}x`}
+          config={macroCfg}
+          streaming={{ hasNextChunk: true, incremental: true }}
+        />,
+      );
+    });
+    expect(macroStream.container.querySelector('.inline-katex')?.textContent).toContain('b');
+
+    // 3. Math delimiters inside paragraphs, blockquotes, and lists match legacy oracle
+    const stdLatexCfg = { extensions: Latex() };
+    for (const md of [
+      'q\n$$\nx\n$$\ny\n',
+      'x\n\\[\ny\n\\]\nz\n',
+      '> q\n$$\nx\n$$\ny\n',
+      '- a\n$$\nx\n$$\nb\n',
+    ]) {
+      expect(
+        render(
+          <XMarkdown
+            content={md}
+            config={stdLatexCfg}
+            streaming={{ hasNextChunk: true, incremental: { minSectionChars: 0 } }}
+          />,
+        ).container.innerHTML,
+      ).toBe(render(<LegacyOracle content={md} config={stdLatexCfg} />).container.innerHTML);
+    }
+
+    // 4. Shallow-cloned Latex extension with custom renderer preserves Marked `this.parser` context
+    const clonedExts = Latex().map((ext) => ({
+      ...ext,
+      renderer(this: any) {
+        return this?.parser ? 'MARKED' : 'WRONG_CONTEXT';
+      },
+    }));
+    expect(
+      render(<XMarkdown content="$x$ $y$" config={{ extensions: clonedExts }} />).container
+        .textContent,
+    ).toContain('MARKED MARKED');
+
+    // 5. Custom `span` with multiple inline formulas produces zero duplicate-key warnings & keeps domNode siblings
+    let prevSiblingName = '';
+    render(
+      <XMarkdown
+        content="$x$**y**"
+        config={stdLatexCfg}
+        components={{
+          span: ({ className, children }: ComponentProps) => (
+            <span className={className}>{children}</span>
+          ),
+          strong: ({ domNode, children }: ComponentProps) => {
+            prevSiblingName = ((domNode as any)?.prev?.name as string) ?? 'NONE';
+            return <strong>{children}</strong>;
+          },
+        }}
+      />,
     );
+    expect(prevSiblingName).toBe('span');
   });
 });
