@@ -223,11 +223,11 @@ import { Welcome, Prompts } from '@ant-design/x';
 
 | Prop | Purpose |
 | --- | --- |
-| `items` | Array of `PromptProps` — `key`, `label`, `description`, `icon`, `disabled`, `children` |
+| `items` | Array of `PromptsItemType` — `key`, `label`, `description`, `icon`, `disabled`, `children` |
 | `title` | Section heading |
 | `wrap` | Wrap on overflow |
 | `vertical` | Stack vertically |
-| `onItemClick` | Called with `{ data: PromptProps }` |
+| `onItemClick` | Called with `{ data: PromptsItemType }` |
 | `fadeIn` / `fadeInLeft` | Entrance animation |
 
 ---
