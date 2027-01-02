@@ -1,9 +1,10 @@
 import { clsx } from 'clsx';
 import React, { useMemo, useRef } from 'react';
-import { Parser, Renderer } from './core';
+import { FastBlockEngine, Parser, Renderer } from './core';
 import DebugPanel from './DebugPanel';
 import { useStreamingCore, useTypewriter } from './hooks';
 import { useHighlightFade, useHighlightFadeSupported } from './hooks/useHighlightFade';
+import { DEFAULT_MIN_SECTION_CHARS } from './hooks/useStreaming';
 import { XMarkdownProps } from './interface';
 import Section from './Section';
 import { resolveStreaming } from './utils/streaming';
@@ -54,12 +55,46 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   // ============================ Streaming ============================
   // The typewriter runs first so that what reaches the streaming cache is
   // always a prefix of the previous value.
-  const pacedContent = useTypewriter(
-    content || children || '',
-    streaming?.typewriter,
-    !!streaming?.hasNextChunk,
-  );
-  const { output, sections } = useStreamingCore(pacedContent, { streaming, components });
+  const rawContent = content || children || '';
+  const pacedContent = useTypewriter(rawContent, streaming?.typewriter, !!streaming?.hasNextChunk);
+  const { output, sections: legacyHeadingSections } = useStreamingCore(pacedContent, {
+    streaming,
+    components,
+  });
+
+  const incrementalSessionRef = useRef<{ active: boolean; lastInput: string }>({
+    active: false,
+    lastInput: '',
+  });
+  const incrementalOpt = streaming?.incremental;
+  const keepSectionsOnEnd =
+    typeof incrementalOpt === 'object' ? incrementalOpt.keepSectionsOnEnd !== false : true;
+  const minSectionChars =
+    typeof incrementalOpt === 'object' && typeof incrementalOpt.minSectionChars === 'number'
+      ? incrementalOpt.minSectionChars
+      : DEFAULT_MIN_SECTION_CHARS;
+  const hasNextChunk = !!streaming?.hasNextChunk;
+
+  let useIncrementalBlocks = false;
+  if (typeof rawContent === 'string' && rawContent.length > 0 && incrementalOpt) {
+    if (hasNextChunk) {
+      incrementalSessionRef.current = {
+        active: true,
+        lastInput: typeof pacedContent === 'string' ? pacedContent : '',
+      };
+      useIncrementalBlocks = true;
+    } else if (
+      keepSectionsOnEnd &&
+      incrementalSessionRef.current.active &&
+      rawContent.startsWith(incrementalSessionRef.current.lastInput)
+    ) {
+      useIncrementalBlocks = true;
+    } else {
+      incrementalSessionRef.current = { active: false, lastInput: '' };
+    }
+  } else {
+    incrementalSessionRef.current = { active: false, lastInput: '' };
+  }
 
   // ============================ Merge components with xmd-tail ============================
   const mergedComponents = useMemo(() => {
@@ -124,7 +159,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     rootRef,
     !!output,
     highlightFade,
-    !!streaming?.hasNextChunk,
+    hasNextChunk,
     animationConfig?.fadeDuration ?? 200,
   );
   const renderer = useMemo(
@@ -145,18 +180,69 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
     ],
   );
 
+  const engine = useMemo(() => new FastBlockEngine(parser, renderer), [parser, renderer]);
+
+  const canSlotStream = engine.canUseSlotStreaming();
+  const purifySig = renderer.getPurifySignature();
+  const flatNativeSessionRef = useRef(false);
+
+  const isPureNativeMode = !renderer.hasUserComponents() && !enableAnimation;
+  if (!output || !isPureNativeMode || (!hasNextChunk && !useIncrementalBlocks)) {
+    flatNativeSessionRef.current = false;
+  } else if (canSlotStream) {
+    flatNativeSessionRef.current = true;
+  }
+
+  // When pure native slot acceleration is active (or falls back mid-stream due to
+  // stateful DOMPurify hooks/callbacks), keep a flat ReactNode[] tree directly
+  // inside the root container (avoiding `<Section>` wrappers) so native
+  // uncontrolled DOM state (`<details open>`, `<input value>`) never unmounts.
+  const preferFlatNativeTree =
+    canSlotStream ||
+    flatNativeSessionRef.current ||
+    (isPureNativeMode && renderer.hasStatefulPurifyCallbacks());
+  const sections = preferFlatNativeTree ? null : legacyHeadingSections;
+  const useSlotStreaming = !sections && (hasNextChunk || useIncrementalBlocks) && canSlotStream;
+
   const htmlString = useMemo(() => {
-    if (!output || sections) {
+    if (!output || sections || useSlotStreaming) {
       return '';
     }
-
     return parser.parse(output, { injectTail: !!shouldShowTail });
-  }, [output, sections, parser, shouldShowTail]);
+  }, [output, sections, useSlotStreaming, parser, shouldShowTail]);
 
-  const renderedContent = useMemo(
+  const staticRenderedContent = useMemo(
     () => (htmlString ? renderer.render(htmlString) : null),
-    [htmlString, renderer],
+    [htmlString, renderer, purifySig],
   );
+
+  const slotRenderedContent = useMemo(() => {
+    if (!output || sections || !useSlotStreaming) {
+      return null;
+    }
+    const lastLegacyHeadingSection =
+      legacyHeadingSections && legacyHeadingSections.length > 0
+        ? legacyHeadingSections[legacyHeadingSections.length - 1]
+        : null;
+    const effectiveShowTail =
+      !!shouldShowTail &&
+      (!lastLegacyHeadingSection || engine.hasInjectableTail(lastLegacyHeadingSection));
+    return engine.renderStreamingDocument(
+      output,
+      effectiveShowTail,
+      useIncrementalBlocks ? minSectionChars : DEFAULT_MIN_SECTION_CHARS,
+    );
+  }, [
+    output,
+    sections,
+    useSlotStreaming,
+    legacyHeadingSections,
+    engine,
+    shouldShowTail,
+    useIncrementalBlocks,
+    minSectionChars,
+    purifySig,
+  ]);
 
   if (!output) {
     return null;
@@ -172,6 +258,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
           content={section}
           parser={parser}
           renderer={renderer}
+          purifySig={purifySig}
           injectTail={!!shouldShowTail && index === sections.length - 1}
         />
       ))
@@ -180,7 +267,7 @@ const XMarkdown: React.FC<XMarkdownProps> = React.memo((props) => {
   return (
     <>
       <div ref={rootRef} className={mergedCls} style={style}>
-        {sectionedContent ?? renderedContent}
+        {sectionedContent ?? (useSlotStreaming ? slotRenderedContent : staticRenderedContent)}
       </div>
       {debug ? <DebugPanel /> : null}
     </>

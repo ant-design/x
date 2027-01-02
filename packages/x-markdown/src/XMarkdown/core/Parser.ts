@@ -1,4 +1,4 @@
-import { Marked, type MarkedExtension, Renderer, Token, Tokens } from 'marked';
+import { Lexer, Marked, type MarkedExtension, Renderer, Token, Tokens } from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 import { XMarkdownProps } from '../interface';
 
@@ -35,7 +35,12 @@ const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 const codePointBefore = (text: string, end: number) => {
   let i = end - 1;
   if (isVariationSelector(text, i)) i -= 1;
-  else if (text.charCodeAt(i - 1) === 0xdb40 && text.charCodeAt(i) >= 0xdd00 && text.charCodeAt(i) <= 0xddef) i -= 2;
+  else if (
+    text.charCodeAt(i - 1) === 0xdb40 &&
+    text.charCodeAt(i) >= 0xdd00 &&
+    text.charCodeAt(i) <= 0xddef
+  )
+    i -= 2;
   if (i < 0) return undefined;
   if (isLow(text.charCodeAt(i)) && isHigh(text.charCodeAt(i - 1))) return text.codePointAt(i - 1);
   return text.charCodeAt(i);
@@ -61,6 +66,8 @@ const touchesCjk = (raw: string, src: string, maskedSrc: string, prevChar: strin
 type ParseOptions = {
   injectTail?: boolean;
 };
+
+export type TailOutcome = 'injected' | 'blocked' | 'none';
 
 export const other = {
   escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/,
@@ -105,6 +112,15 @@ const TAIL_MARKER = Symbol('tailMarker');
 const PLACEHOLDER_PREFIX = '\uE000X_MD_NL_';
 const PLACEHOLDER_SUFFIX = '\uE001';
 const PLACEHOLDER_REGEX = /\uE000X_MD_NL_\d+\uE001/g;
+const LATEX_EXTENSION_BRAND = Symbol.for('x-markdown.latex');
+const LATEX_STATEFUL_BRAND = Symbol.for('x-markdown.latex.stateful-macros');
+const LATEX_ORIG_RENDERER = Symbol.for('x-markdown.latex.orig-renderer');
+const LATEX_ORIG_TOKENIZER = Symbol.for('x-markdown.latex.orig-tokenizer');
+const LATEX_ORIG_START = Symbol.for('x-markdown.latex.orig-start');
+
+// Verified container tags whose independent per-block HTML parsing never triggers
+// browser foster-parenting or invalid anchor/table nesting across sibling blocks.
+const SAFE_SPLIT_PARAGRAPH_TAGS = new Set(['p', 'div', 'span']);
 
 // Type for tokens that can be marked for tail injection
 type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
@@ -112,11 +128,78 @@ type MarkableToken = Token & { [TAIL_MARKER]?: boolean };
 class Parser {
   options: ParserOptions;
   markdownInstance: Marked;
+  public readonly canSplitBlocks: boolean;
+  public readonly canFastLex: boolean;
+  public readonly canSlotCacheStreaming: boolean;
+  public readonly hasBlockLatex: boolean;
+  public readonly hasStatefulLatexMacros: boolean;
   private injectTail = false;
+  private lastTailOutcome: TailOutcome = 'none';
 
   constructor(options: ParserOptions = {}) {
     this.options = options;
     this.markdownInstance = new Marked();
+
+    const cfg = options.markedConfig;
+    const extensions = cfg?.extensions;
+    let allExtensionsBrandedLatex = true;
+    let allExtensionsPureLatexRenderer = true;
+    let anyStatefulLatex = false;
+    let hasBlockLatex = false;
+
+    if (Array.isArray(extensions)) {
+      for (const ext of extensions) {
+        const branded = ext as unknown as Record<symbol, unknown> | undefined;
+        if (!branded?.[LATEX_EXTENSION_BRAND]) {
+          allExtensionsBrandedLatex = false;
+          allExtensionsPureLatexRenderer = false;
+        } else {
+          if (branded[LATEX_STATEFUL_BRAND]) {
+            anyStatefulLatex = true;
+          }
+          if ('renderer' in ext && branded[LATEX_ORIG_RENDERER] !== ext.renderer) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if ('tokenizer' in ext && branded[LATEX_ORIG_TOKENIZER] !== ext.tokenizer) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if ('start' in ext && branded[LATEX_ORIG_START] !== ext.start) {
+            allExtensionsPureLatexRenderer = false;
+          }
+          if (ext.name === 'blockKatex') {
+            hasBlockLatex = true;
+          }
+        }
+      }
+    } else if (extensions) {
+      allExtensionsBrandedLatex = false;
+      allExtensionsPureLatexRenderer = false;
+    }
+
+    this.hasBlockLatex = hasBlockLatex;
+    this.hasStatefulLatexMacros = anyStatefulLatex;
+
+    const pTag = (options.paragraphTag || 'p').toLowerCase();
+    const isSafeParagraphTag = SAFE_SPLIT_PARAGRAPH_TAGS.has(pTag);
+
+    this.canSplitBlocks =
+      isSafeParagraphTag &&
+      !options.protectCustomTagNewlines &&
+      !options.disableCustomTagBlockMarkdown &&
+      !cfg?.pedantic &&
+      !cfg?.hooks &&
+      !cfg?.walkTokens &&
+      !cfg?.renderer &&
+      !cfg?.tokenizer &&
+      !cfg?.silent &&
+      !cfg?.async &&
+      !anyStatefulLatex &&
+      allExtensionsBrandedLatex &&
+      allExtensionsPureLatexRenderer;
+
+    this.canFastLex = this.canSplitBlocks && !options.escapeRawHtml;
+
+    this.canSlotCacheStreaming = this.canSplitBlocks;
 
     this.configureLinkRenderer();
     this.configureParagraphRenderer();
@@ -126,6 +209,44 @@ class Parser {
     this.configureCjkFriendly();
     // User config at last
     this.markdownInstance.use(options.markedConfig || {});
+  }
+
+  public lexBlocks(normalizedSrc: string): { tokens: Token[]; hasLinks: boolean } {
+    const lexer = new Lexer(this.markdownInstance.defaults);
+    const tokens = lexer.blockTokens(normalizedSrc, []);
+    return {
+      tokens,
+      hasLinks: Object.keys(lexer.tokens.links).length > 0,
+    };
+  }
+
+  public extractHtmlTokenRaws(markdownSnippet: string): string[] {
+    const tokens = this.markdownInstance.lexer(markdownSnippet);
+    const out: string[] = [];
+    const visit = (list: Token[] | undefined) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (t.type === 'html' || t.type === 'tag') {
+          out.push(t.raw);
+        }
+        if ('tokens' in t && Array.isArray(t.tokens)) {
+          visit(t.tokens);
+        }
+        if (t.type === 'list') {
+          const items = (t as Tokens.List).items;
+          for (let j = 0; j < items.length; j++) visit(items[j].tokens);
+        } else if (t.type === 'table') {
+          const tbl = t as Tokens.Table;
+          for (let c = 0; c < tbl.header.length; c++) visit(tbl.header[c].tokens);
+          for (let r = 0; r < tbl.rows.length; r++) {
+            for (let c = 0; c < tbl.rows[r].length; c++) visit(tbl.rows[r][c].tokens);
+          }
+        }
+      }
+    };
+    visit(tokens);
+    return out;
   }
 
   /**
@@ -260,9 +381,14 @@ class Parser {
         processAllTokens(tokens) {
           if (!parser.injectTail) return tokens;
 
-          const lastTextToken = parser.findLastTextToken(tokens as Token[]);
-          if (lastTextToken) {
-            (lastTextToken as MarkableToken)[TAIL_MARKER] = true;
+          const lastNonEmpty = parser.findLastNonEmptyToken(tokens as Token[]);
+          if (lastNonEmpty?.type === 'text') {
+            (lastNonEmpty as MarkableToken)[TAIL_MARKER] = true;
+            parser.lastTailOutcome = 'injected';
+          } else if (lastNonEmpty) {
+            parser.lastTailOutcome = 'blocked';
+          } else {
+            parser.lastTailOutcome = 'none';
           }
           return tokens;
         },
@@ -447,25 +573,19 @@ class Parser {
     return null;
   }
 
-  /**
-   * Find the last text token in the token tree
-   * Returns null if the last non-empty token is not a text type (e.g., HTML/incomplete component)
-   */
-  private findLastTextToken(tokens: Token[]): Token | null {
-    const lastNonEmptyToken = this.findLastNonEmptyToken(tokens);
-
-    // If the last token is not text type, don't inject tail
-    // This prevents tail from appearing before incomplete components
-    if (lastNonEmptyToken?.type !== 'text') {
-      return null;
-    }
-
-    return lastNonEmptyToken;
+  public parseWithTailInfo(
+    content: string,
+    parseOptions?: ParseOptions,
+  ): { html: string; tailOutcome: TailOutcome } {
+    this.lastTailOutcome = 'none';
+    const html = this.parse(content, parseOptions);
+    return { html, tailOutcome: this.lastTailOutcome };
   }
 
   public parse(content: string, parseOptions?: ParseOptions) {
     // Set tail injection flag
     this.injectTail = parseOptions?.injectTail ?? false;
+    this.lastTailOutcome = 'none';
 
     // Protect custom tags if needed
     if (this.options.protectCustomTagNewlines || this.options.disableCustomTagBlockMarkdown) {

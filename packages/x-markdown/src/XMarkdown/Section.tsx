@@ -8,6 +8,8 @@ export interface SectionProps {
   renderer: Renderer;
   /** Whether the streaming tail is appended to this section (only the last one) */
   injectTail: boolean;
+  /** Effective sanitizer signature so in-place dompurifyConfig mutations invalidate memoized sections */
+  purifySig?: string;
 }
 
 /**
@@ -20,9 +22,9 @@ export interface SectionProps {
  * Renders a fragment so the DOM is exactly what rendering the whole document
  * at once would produce.
  */
-const Section = React.memo<SectionProps>(({ content, parser, renderer, injectTail }) => {
+const Section = React.memo<SectionProps>(({ content, parser, renderer, injectTail, purifySig }) => {
   const html = useMemo(() => parser.parse(content, { injectTail }), [content, parser, injectTail]);
-  const node = useMemo(() => renderer.render(html), [html, renderer]);
+  const node = useMemo(() => renderer.render(html), [html, renderer, purifySig]);
   return <>{node}</>;
 });
 
