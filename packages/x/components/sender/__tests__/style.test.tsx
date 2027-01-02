@@ -39,6 +39,25 @@ describe('Sender.style', () => {
     expect(getBackground(undefined, { disabled: true })).toBe('rgba(0, 0, 0, 0.04)');
   });
 
+  it('should not add a background to Sender.Header and Sender.Switch', () => {
+    const { container } = render(
+      <StyleProvider cache={createCache()}>
+        <XProvider theme={{ hashed: false }}>
+          <Sender
+            autoSize={false}
+            header={<Sender.Header title="Header" open />}
+            footer={<Sender.Switch>Switch</Sender.Switch>}
+          />
+        </XProvider>
+      </StyleProvider>,
+    );
+    const background = (selector: string) =>
+      getComputedStyle(container.querySelector(selector)!).background;
+    expect(background('.ant-sender-main')).toBe('#ffffff');
+    expect(background('.ant-sender-header')).not.toBe('#ffffff');
+    expect(background('.ant-sender-switch')).not.toBe('#ffffff');
+  });
+
   it('should allow className to override the background', () => {
     const style = document.createElement('style');
     style.innerHTML = '.custom-sender { background: #abcdef; }';

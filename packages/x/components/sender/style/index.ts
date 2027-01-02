@@ -84,7 +84,10 @@ const genSenderStyle: GenerateStyle<SenderToken> = (token) => {
   const { antCls, componentCls, paddingSM, paddingXS, paddingXXS, lineWidth, calc } = token;
   return {
     [componentCls]: {
-      background: token.colorBgContainer,
+      // Header and Switch share the root class. `:where` keeps a single `className` able to override.
+      [`&:where(${componentCls}-main)`]: {
+        background: token.colorBgContainer,
+      },
       [`&${componentCls}-main`]: {
         position: 'relative',
         width: '100%',
